@@ -1,0 +1,10 @@
+compact: true
+quiet: true
+soft-fail: false
+
+download-external-modules: false
+
+skip-path:
+  - .terraform
+  - .git
+  - .buildkite-runtime
