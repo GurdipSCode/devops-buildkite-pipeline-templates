@@ -1,0 +1,11 @@
+severity:
+  - HIGH
+  - CRITICAL
+
+exit-code: 1
+
+scan:
+  skip-dirs:
+    - .terraform
+    - .git
+    - .buildkite-runtime
