@@ -1,1 +1,75 @@
-s
+# Git Cliff configuration
+# https://git-cliff.org/docs/configuration/
+
+[changelog]
+
+header = """
+# Changelog
+
+All notable changes to the pipeline examples repository
+will be documented in this file.
+
+"""
+
+body = """
+{% if version %}
+## [{{ version | trim_start_matches(pat="v") }}] - {{ timestamp | date(format="%Y-%m-%d") }}
+{% else %}
+## [Unreleased]
+{% endif %}
+
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim }}
+
+{% for commit in commits %}
+- {% if commit.scope %}**{{ commit.scope }}:** {% endif %}\
+{% if commit.breaking %}**BREAKING:** {% endif %}\
+{{ commit.message | upper_first }}
+{% endfor %}
+{% endfor %}
+"""
+
+footer = """
+<!-- Generated automatically by git-cliff -->
+"""
+
+trim = true
+
+[git]
+
+conventional_commits = true
+filter_unconventional = false
+require_conventional = false
+split_commits = false
+
+commit_parsers = [
+    { message = '^security', group = "<!-- 00 --> Security" },
+    { message = '^fix\\(security\\)', group = "<!-- 00 --> Security" },
+    { message = '^feat', group = "<!-- 01 --> Features" },
+    { message = '^fix', group = "<!-- 02 --> Bug Fixes" },
+    { message = '^ci', group = "<!-- 03 --> Pipeline Improvements" },
+    { message = '^build', group = "<!-- 04 --> Build and Tooling" },
+    { message = '^perf', group = "<!-- 05 --> Performance" },
+    { message = '^refactor', group = "<!-- 06 --> Refactoring" },
+    { message = '^docs?', group = "<!-- 07 --> Documentation" },
+    { message = '^test', group = "<!-- 08 --> Testing" },
+    { message = '^style', group = "<!-- 09 --> Formatting" },
+    { message = '^deps', group = "<!-- 10 --> Dependencies" },
+    { message = '^chore', group = "<!-- 11 --> Maintenance" },
+    { message = '^[Rr]evert', group = "<!-- 12 --> Reverts" },
+    { message = '^Merge (branch|pull request)', skip = true },
+    { message = '.*', group = "<!-- 13 --> Other Changes" },
+]
+
+protect_breaking_commits = true
+filter_commits = false
+
+tag_pattern = '^v?[0-9]+\.[0-9]+\.[0-9]+(?:[-+].*)?$'
+
+topo_order = false
+sort_commits = "newest"
+
+[bump]
+
+features_always_bump_minor = true
+breaking_always_bump_major = true

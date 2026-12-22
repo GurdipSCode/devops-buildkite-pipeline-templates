@@ -1,0 +1,3 @@
+steps:
+  - label: ":powershell: Pester"
+    command: pwsh -NoProfile -Command "Invoke-Pester -Path tests -CI"

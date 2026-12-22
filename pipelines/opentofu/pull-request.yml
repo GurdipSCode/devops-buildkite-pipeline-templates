@@ -1,0 +1,9 @@
+agents:
+  queue: "${DEPLOY_QUEUE}"
+steps:
+  - label: ":terraform: Validate pull request"
+    key: pr-validate
+    if: build.pull_request.id != null
+    depends_on: [tofu-fmt, tofu-lint, tofu-security]
+    command: |
+      pwsh -NoProfile -NonInteractive -Command 'tofu init -backend=false -input=false; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; tofu validate; exit $LASTEXITCODE'

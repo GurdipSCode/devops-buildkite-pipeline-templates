@@ -1,0 +1,125 @@
+language: "en-GB"
+
+early_access: false
+
+reviews:
+  profile: "assertive"
+  request_changes_workflow: false
+
+  high_level_summary: true
+  high_level_summary_in_walkthrough: true
+  review_status: true
+  collapse_walkthrough: true
+  poem: false
+  sequence_diagrams: false
+
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    drafts: false
+    base_branches:
+      - "^main$"
+
+  path_filters:
+    - "!**/node_modules/**"
+    - "!**/reports/**"
+    - "!**/coverage/**"
+    - "!**/artifacts/**"
+    - "!**/.runtime/**"
+    - "!**/*.lock"
+
+  path_instructions:
+    - path: "**/*.{yaml,yml}"
+      instructions: |
+        Review CI/CD pipeline definitions for:
+
+        - Valid YAML and platform-specific pipeline syntax.
+        - Correct stage ordering and dependencies.
+        - Circular or missing dependencies.
+        - Incorrect conditional expressions.
+        - Appropriate branch and pull request filters.
+        - Secure credential injection.
+        - Excessive execution permissions.
+        - Unpinned third-party actions, plugins and dependencies.
+        - Command injection and unsafe variable interpolation.
+        - Correct timeout, retry and failure handling.
+        - Unnecessary duplication across pipeline examples.
+        - Correct artifact handling and retention.
+        - Compatibility with documented agent operating systems.
+
+        This is a pipeline examples repository.
+        Do not assume examples are live production deployments.
+        Do not recommend infrastructure execution merely to validate YAML.
+
+    - path: "**/buildkite/**"
+      instructions: |
+        Review Buildkite-specific configuration.
+
+        Check step keys, depends_on references, block steps,
+        queues, concurrency groups, dynamic pipeline uploads,
+        artifact handling and conditional expressions.
+
+        Ensure secrets are never passed through build metadata,
+        input fields, command arguments or annotations.
+
+        Verify that privileged deployment steps cannot execute
+        before mandatory security checks and approvals.
+
+    - path: "**/.github/workflows/**"
+      instructions: |
+        Review GitHub Actions workflows for:
+
+        - Least-privilege GITHUB_TOKEN permissions.
+        - Third-party action version pinning.
+        - Safe handling of pull requests from forks.
+        - Unsafe pull_request_target usage.
+        - OIDC authentication where appropriate.
+        - Correct job dependencies and conditions.
+        - Secure artifact and cache handling.
+
+    - path: "**/*azure-pipelines*.yml"
+      instructions: |
+        Review Azure DevOps pipeline syntax, templates, parameters,
+        stages, conditions, service connections and agent pools.
+
+        Check for excessive permissions and inappropriate access
+        to variable groups or service connections.
+
+    - path: "**/*.ps1"
+      instructions: |
+        Review PowerShell scripts for:
+
+        - PowerShell 7 compatibility.
+        - Approved PowerShell verbs.
+        - PSScriptAnalyzer best practices.
+        - Parameter validation.
+        - Proper exception handling.
+        - Native command exit-code handling.
+        - Cross-platform path handling.
+        - Secure credential management.
+        - Cleanup using finally blocks.
+        - Idempotency and maintainability.
+
+        Never recommend logging sensitive values.
+
+    - path: "**/*.sh"
+      instructions: |
+        Review shell scripts for quoting, command injection,
+        error handling, portability and ShellCheck best practices.
+
+        Check for unsafe downloads, unverified binaries,
+        hardcoded credentials and destructive commands.
+
+    - path: "**/*.md"
+      instructions: |
+        Review documentation for accuracy, completeness
+        and consistency with the pipeline examples.
+
+        Ensure prerequisites, parameters, authentication
+        requirements and execution instructions are documented.
+
+        Clearly distinguish illustrative examples from
+        production-ready implementations.
+
+chat:
+  auto_reply: true

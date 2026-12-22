@@ -1,14 +1,15 @@
-foreach ($name in @('STATE_URL','LOCK_URL','UNLOCK_URL','LOCK_METHOD','UNLOCK_METHOD')) {
-    $value = [Environment]::GetEnvironmentVariable("LYNX_$name")
-    if (!$value) { throw "Missing LYNX_$name" }
-    $target = switch ($name) {
-        'STATE_URL' { 'ADDRESS' }
-        'LOCK_URL' { 'LOCK_ADDRESS' }
-        'UNLOCK_URL' { 'UNLOCK_ADDRESS' }
-        default { $name }
+function Assert-LynxBackend {
+    $origin = $null
+    foreach ($name in @('TF_HTTP_ADDRESS','TF_HTTP_LOCK_ADDRESS','TF_HTTP_UNLOCK_ADDRESS')) {
+        $uri = $null
+        $value = [Environment]::GetEnvironmentVariable($name)
+        if (-not [Uri]::TryCreate($value,[UriKind]::Absolute,[ref]$uri) -or
+            $uri.Scheme -notin @('http','https') -or -not $uri.Host -or
+            $uri.UserInfo -or $uri.Query -or $uri.Fragment) { throw "Invalid backend endpoint: $name." }
+        $current = $uri.GetLeftPart([UriPartial]::Authority)
+        if ($uri.Scheme -eq 'http' -and $current -cne 'http://lynx.gssira.com:4000') { throw 'HTTP is only permitted for the existing isolated Lynx lab endpoint.' }
+        if ($origin -and $origin -cne $current) { throw 'Lynx endpoints use different origins.' }
+        $origin = $current
     }
-    [Environment]::SetEnvironmentVariable("TF_HTTP_$target", $value)
+    if ($origin.StartsWith('http:')) { Write-Warning 'Lynx uses unencrypted lab HTTP. Do not use production credentials/state over this endpoint.' }
 }
-$path = "secret/terraform/backends/lynx/$env:TERRAFORM_PROVIDER/$env:DEPLOY_ENV"
-$env:TF_HTTP_USERNAME = Get-VaultField $path 'username'
-$env:TF_HTTP_PASSWORD = Get-VaultField $path 'password'

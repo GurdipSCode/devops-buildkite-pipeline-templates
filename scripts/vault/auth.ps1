@@ -1,44 +1,12 @@
 function Connect-DeploymentVault {
-    if (
-        !$env:VAULT_ADDR -or
-        !$env:VAULT_NAMESPACE -or
-        !$env:VAULT_APPROLE_CREDENTIAL
-    ) {
-        throw 'Missing Vault AppRole configuration'
-    }
-
-    $uri = [uri]$env:VAULT_ADDR
-
-    if ($uri.Scheme -ne 'https' -or $uri.UserInfo) {
-        throw 'Vault HTTPS required'
-    }
-
-    $credential = $env:VAULT_APPROLE_CREDENTIAL |
-        ConvertFrom-Json
-
-    Remove-Item Env:VAULT_APPROLE_CREDENTIAL
-
-    $login = Invoke-RestMethod `
-        -Method Post `
-        -Uri "$($env:VAULT_ADDR.TrimEnd('/'))/v1/auth/approle/login" `
-        -Headers @{
-            'X-Vault-Namespace' = $env:VAULT_NAMESPACE
-        } `
-        -ContentType 'application/json' `
-        -Body (ConvertTo-Json @{
-            role_id   = $credential.role_id
-            secret_id = $credential.secret_id
-        } -Compress)
-
-    $credential = $null
-
-    $sessionToken = $login.auth.client_token
-
-    if (!$sessionToken) {
-        throw 'Vault login returned no token'
-    }
-
-    $env:VAULT_TOKEN = $sessionToken
-
-    return $sessionToken
+    $uri = $null
+    if (-not [uri]::TryCreate($env:VAULT_ADDR,[UriKind]::Absolute,[ref]$uri) -or !$uri.Host -or $uri.UserInfo -or $uri.Query -or $uri.Fragment -or $uri.AbsolutePath -ne '/') { throw 'Invalid Vault address' }
+    if ($uri.Scheme -ne 'https' -and $env:VAULT_ADDR.TrimEnd('/') -cne 'http://vaultdev.gssira.com:8200') { throw 'Vault HTTPS required except approved dev endpoint' }
+    try {
+        if (!$env:VAULT_NAMESPACE -or !$env:VAULT_APPROLE_ROLE_ID -or !$env:VAULT_APPROLE_SECRET_ID) { throw 'Missing Vault AppRole configuration' }
+        $body = @{role_id=$env:VAULT_APPROLE_ROLE_ID;secret_id=$env:VAULT_APPROLE_SECRET_ID} | ConvertTo-Json -Compress
+        try { $login = Invoke-RestMethod -Method Post -Uri "$($env:VAULT_ADDR.TrimEnd('/'))/v1/auth/approle/login" -Headers @{'X-Vault-Namespace'=$env:VAULT_NAMESPACE} -ContentType 'application/json' -Body $body -MaximumRedirection 0 -TimeoutSec 30 } catch { throw 'Vault AppRole login failed' }
+        if (!$login.auth.client_token) { throw 'Vault login returned no token' }
+        return $login.auth.client_token
+    } finally { Remove-Item Env:VAULT_APPROLE_ROLE_ID,Env:VAULT_APPROLE_SECRET_ID -ErrorAction SilentlyContinue }
 }

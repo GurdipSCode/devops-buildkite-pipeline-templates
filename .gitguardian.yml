@@ -1,0 +1,25 @@
+version: 2
+
+# Fail when secrets are detected.
+exit_zero: false
+
+verbose: false
+
+# Require valid TLS certificates.
+allow_self_signed: false
+
+# Maximum commits scanned by Git hooks.
+max_commits_for_hook: 50
+
+secret:
+  # Never display detected secrets in plaintext.
+  show_secrets: false
+
+  # Scan all files, including pipeline and documentation examples.
+  ignored_paths: []
+
+  # Do not suppress detected credentials.
+  ignored_matches: []
+
+  # Keep all secret detectors enabled.
+  ignored_detectors: []

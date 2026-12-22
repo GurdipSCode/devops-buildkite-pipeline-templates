@@ -1,0 +1,12 @@
+agents:
+  queue: "${DEPLOY_QUEUE}"
+steps:
+  - label: ":terraform: Format check"
+    key: tofu-fmt
+    command: tofu fmt -check -recursive
+  - label: ":mag: TFLint"
+    key: tofu-lint
+    command: tflint --recursive
+  - label: ":shield: Security scan"
+    key: tofu-security
+    command: trivy fs --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --exit-code 1 .

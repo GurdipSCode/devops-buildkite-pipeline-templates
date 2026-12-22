@@ -1,0 +1,28 @@
+{
+  "provider": "axiom",
+  "environment": "prd",
+  "commit": "example-only",
+  "plan_digest": "not provided",
+  "actions": [
+    {
+      "address": "axiom_dataset.example",
+      "actions": [
+        "create"
+      ]
+    },
+    {
+      "address": "axiom_dataset.archive",
+      "actions": [
+        "delete"
+      ]
+    }
+  ],
+  "counts": {
+    "create": 1,
+    "update": 0,
+    "replace": 0,
+    "delete": 1,
+    "other": 0
+  },
+  "policy_results": "not provided"
+}

@@ -1,0 +1,12 @@
+pre-commit:
+  parallel: true
+
+  commands:
+    gitguardian:
+      run: ggshield secret scan pre-commit
+
+    prettier:
+      glob:
+        - "*.{yaml,yml,json,md}"
+        - "**/*.{yaml,yml,json,md}"
+      run: npx --no-install prettier --check {staged_files}

@@ -1,7 +1,6 @@
 function Invoke-TofuApply {
-    tofu apply -input=false tfplan
-
-    if ($LASTEXITCODE -ne 0) {
-        throw "OpenTofu apply failed"
-    }
+    param([Parameter(Mandatory)][string]$PlanPath)
+    if (-not (Test-Path -LiteralPath $PlanPath -PathType Leaf)) { throw 'Approved plan missing.' }
+    $null = Invoke-PlatformCommand 'tofu' @('apply','-input=false','-no-color','-lock-timeout=60s',$PlanPath) -Quiet
+    Write-Host '[OK] Approved plan applied.'
 }

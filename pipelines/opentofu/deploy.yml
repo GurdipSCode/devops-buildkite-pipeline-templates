@@ -1,0 +1,29 @@
+agents:
+  queue: "${DEPLOY_QUEUE}"
+env:
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+steps:
+  - label: ":terraform: Plan"
+    key: plan
+    depends_on: [tofu-fmt, tofu-lint, tofu-security]
+    branches: main
+    if: build.pull_request.id == null
+    secrets:
+      VAULT_APPROLE_ROLE_ID: "${VAULT_ROLE_ID_SECRET_KEY}"
+      VAULT_APPROLE_SECRET_ID: "${VAULT_SECRET_ID_SECRET_KEY}"
+    command: pwsh -NoProfile -NonInteractive -File .buildkite/bootstrap.ps1 -Action plan
+    artifact_paths: tfplan
+  - block: ":lock: Approve deployment"
+    key: approve
+    branches: main
+    if: build.pull_request.id == null
+    depends_on: plan
+  - label: ":terraform: Apply"
+    branches: main
+    if: build.pull_request.id == null
+    depends_on: approve
+    secrets:
+      VAULT_APPROLE_ROLE_ID: "${VAULT_ROLE_ID_SECRET_KEY}"
+      VAULT_APPROLE_SECRET_ID: "${VAULT_SECRET_ID_SECRET_KEY}"
+    command: pwsh -NoProfile -NonInteractive -File .buildkite/bootstrap.ps1 -Action apply

@@ -1,1 +1,54 @@
+# Environment files and credentials
+.env
+.env.*
+!.env.example
+*.secrets.json
+credentials.json
+*.key
+*.pfx
+*.p12
 
+# Logs and temporary files
+*.log
+*.tmp
+*.temp
+*.bak
+tmp/
+temp/
+.cache/
+.runtime/
+
+# Generated reports and test results
+reports/
+coverage/
+test-results/
+TestResults/
+artifacts/
+
+# PowerShell
+*.ps1.bak
+*.psd1.bak
+*.psm1.bak
+*.transcript.txt
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Node.js
+node_modules/
+npm-debug.log*
+
+# IDE and editor files
+.idea/
+.vs/
+*.user
+*.suo
+*.swp
+
+# Operating system
+.DS_Store
+Thumbs.db
+Desktop.ini
