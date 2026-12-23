@@ -187,3 +187,16 @@ Describe 'Rollout mode safety' {
         } | Should -Throw '*Initial commits are only supported*'
     }
 }
+
+Describe 'Approved provider base constraints' {
+    It 'rejects an all-provider write with a fixed base map' {
+        $sha = 'a' * 40
+        { Invoke-ServicePipelineRollout -Mode Update -TemplateCommit $sha -All -Apply -ExpectedBaseCommits @{ axiom = $sha } } |
+            Should -Throw '*explicit nonempty provider set*'
+    }
+    It 'rejects an invalid approved base before remote work' {
+        $sha = 'a' * 40
+        { Invoke-ServicePipelineRollout -Mode Update -TemplateCommit $sha -Provider axiom -Apply -ExpectedBaseCommits @{ axiom = 'main' } } |
+            Should -Throw '*Missing or invalid approved provider base commit*'
+    }
+}

@@ -16,7 +16,8 @@ param(
     [ValidateSet('dev', 'prd')][string[]]$Environment = @('dev', 'prd'),
     [switch]$Apply,
     [switch]$AllowIncomplete,
-    [switch]$AllowInitialCommit
+    [switch]$AllowInitialCommit,
+    [System.Collections.IDictionary]$ExpectedBaseCommits
 )
 
 . (Join-Path $PSScriptRoot 'maintenance-common.ps1')

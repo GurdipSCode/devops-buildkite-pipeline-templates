@@ -453,6 +453,7 @@ function New-ServiceRolloutResult {
         [Parameter(Mandatory)]$Target,
         [Parameter(Mandatory)][string]$Commit,
         [string]$CurrentCommit = '',
+        [string]$BaseCommit = '',
         [Parameter(Mandatory)][string]$Status,
         [AllowEmptyCollection()][string[]]$ChangedFiles = @(),
         [AllowEmptyCollection()][string[]]$ReadinessIssues = @(),
@@ -464,6 +465,7 @@ function New-ServiceRolloutResult {
         Provider        = $Target.Provider
         Repository      = $Target.Repository
         CurrentCommit   = $CurrentCommit
+        BaseCommit      = $BaseCommit
         TargetCommit    = $Commit
         Status          = $Status
         ChangedFiles    = ($ChangedFiles -join ', ')
@@ -484,7 +486,8 @@ function Invoke-ServicePipelineRollout {
         [ValidateSet('dev', 'prd')][string[]]$Environment = @('dev', 'prd'),
         [switch]$Apply,
         [switch]$AllowIncomplete,
-        [switch]$AllowInitialCommit
+        [switch]$AllowInitialCommit,
+        [System.Collections.IDictionary]$ExpectedBaseCommits
     )
 
     if ($Mode -eq 'Audit' -and ($Apply -or $AllowIncomplete -or $AllowInitialCommit)) {
@@ -497,6 +500,19 @@ function Invoke-ServicePipelineRollout {
 
     if ($Mode -eq 'Initialize' -and ($All -or $Provider.Count -ne 1)) {
         throw '[maintenance] Initialize requires exactly one provider.'
+    }
+
+    if ($null -ne $ExpectedBaseCommits) {
+        if ($All -or $AllowInitialCommit -or $Provider.Count -eq 0 -or
+            $ExpectedBaseCommits.Count -ne @($Provider | Sort-Object -Unique).Count) {
+            throw '[maintenance] Base-commit verification requires an explicit nonempty provider set without initial commits.'
+        }
+        foreach ($name in $Provider) {
+            if (-not $ExpectedBaseCommits.Contains($name) -or
+                [string]$ExpectedBaseCommits[$name] -cnotmatch '^(?:[0-9a-f]{40}|[0-9a-f]{64})$') {
+                throw '[maintenance] Missing or invalid approved provider base commit.'
+            }
+        }
     }
 
     if (@($Environment).Count -lt 1) {
@@ -533,16 +549,32 @@ function Invoke-ServicePipelineRollout {
             $checkout = $null
             $issues = @()
             $currentCommit = ''
+            $baseCommit = ''
             $changedFiles = @()
 
             try {
                 if ($target.Archived -or $target.Fork) {
-                    New-ServiceRolloutResult -Target $target -Commit $TemplateCommit `
+                    New-ServiceRolloutResult -Target $target -Commit $TemplateCommit -BaseCommit $baseCommit `
                         -Status 'Skipped' -Message 'Archived repository or fork.'
                     continue
                 }
 
                 $checkout = Get-ProviderCheckout -Target $target -WorkRoot $workRoot
+
+                if (-not $checkout.Empty) {
+                    $head = @(Invoke-MaintenanceNative -Executable git `
+                        -Arguments @('-C', $checkout.Path, 'rev-parse', 'HEAD') `
+                        -Operation 'Resolve provider base commit')
+                    if ($head.Count -ne 1 -or $head[0].Trim() -cnotmatch '^(?:[0-9a-f]{40}|[0-9a-f]{64})$') {
+                        throw '[maintenance] Cannot resolve provider base commit.'
+                    }
+                    $baseCommit = $head[0].Trim()
+                }
+
+                if ($null -ne $ExpectedBaseCommits -and
+                    ($checkout.Empty -or $baseCommit -cne [string]$ExpectedBaseCommits[$target.Provider])) {
+                    throw '[maintenance] Provider main changed since preview. Start a new maintenance build.'
+                }
                 $issues = @(Get-TemplateReadinessIssue -TemplateRoot $template.Root `
                     -Provider $target.Provider -Environment $Environment)
 
@@ -570,20 +602,20 @@ function Invoke-ServicePipelineRollout {
                 }
 
                 if ($Mode -eq 'Audit') {
-                    New-ServiceRolloutResult -Target $target -Commit $TemplateCommit `
+                    New-ServiceRolloutResult -Target $target -Commit $TemplateCommit -BaseCommit $baseCommit `
                         -CurrentCommit $currentCommit -Status $status `
                         -ChangedFiles $changedFiles -ReadinessIssues $issues
                     continue
                 }
 
                 if ($changedFiles.Count -eq 0) {
-                    New-ServiceRolloutResult -Target $target -Commit $TemplateCommit `
+                    New-ServiceRolloutResult -Target $target -Commit $TemplateCommit -BaseCommit $baseCommit `
                         -CurrentCommit $currentCommit -Status 'Current' -ReadinessIssues $issues
                     continue
                 }
 
                 if ($Mode -eq 'Initialize' -and $change.HasManifest) {
-                    New-ServiceRolloutResult -Target $target -Commit $TemplateCommit `
+                    New-ServiceRolloutResult -Target $target -Commit $TemplateCommit -BaseCommit $baseCommit `
                         -CurrentCommit $currentCommit -Status 'UseUpdate' `
                         -ChangedFiles $changedFiles -ReadinessIssues $issues `
                         -Message 'Existing service manifest found; use update-service-pipelines.ps1.'
@@ -591,14 +623,14 @@ function Invoke-ServicePipelineRollout {
                 }
 
                 if ($checkout.Empty -and ($Mode -ne 'Initialize' -or -not $AllowInitialCommit)) {
-                    New-ServiceRolloutResult -Target $target -Commit $TemplateCommit `
+                    New-ServiceRolloutResult -Target $target -Commit $TemplateCommit -BaseCommit $baseCommit `
                         -Status 'EmptyRepository' -ChangedFiles $changedFiles -ReadinessIssues $issues `
                         -Message 'No base branch for a PR. Use initialize with -AllowInitialCommit or seed main manually.'
                     continue
                 }
 
                 if ($issues.Count -gt 0 -and -not $AllowIncomplete) {
-                    New-ServiceRolloutResult -Target $target -Commit $TemplateCommit `
+                    New-ServiceRolloutResult -Target $target -Commit $TemplateCommit -BaseCommit $baseCommit `
                         -CurrentCommit $currentCommit -Status 'Blocked' `
                         -ChangedFiles $changedFiles -ReadinessIssues $issues `
                         -Message 'Resolve prerequisites or explicitly allow an incomplete scaffold/draft.'
@@ -616,7 +648,7 @@ function Invoke-ServicePipelineRollout {
                         'WouldCreatePR'
                     }
 
-                    New-ServiceRolloutResult -Target $target -Commit $TemplateCommit `
+                    New-ServiceRolloutResult -Target $target -Commit $TemplateCommit -BaseCommit $baseCommit `
                         -CurrentCommit $currentCommit -Status $planned `
                         -ChangedFiles $changedFiles -ReadinessIssues $issues
                     continue
@@ -654,7 +686,7 @@ function Invoke-ServicePipelineRollout {
                         $openPr = @(Read-MaintenanceJson -Text ($prOutput -join "`n"))
                         $existingPrUrl = if ($openPr.Count -eq 1) { [string]$openPr[0]['url'] } else { '' }
 
-                        New-ServiceRolloutResult -Target $target -Commit $TemplateCommit `
+                        New-ServiceRolloutResult -Target $target -Commit $TemplateCommit -BaseCommit $baseCommit `
                             -CurrentCommit $currentCommit -Status 'ExistingRolloutBranch' `
                             -ChangedFiles $changedFiles -ReadinessIssues $issues `
                             -PullRequest $existingPrUrl -Message 'No branch was overwritten or force-pushed.'
@@ -678,7 +710,7 @@ function Invoke-ServicePipelineRollout {
                     -Operation 'Inspect staged change set')
 
                 if ($staged.Count -eq 0) {
-                    New-ServiceRolloutResult -Target $target -Commit $TemplateCommit `
+                    New-ServiceRolloutResult -Target $target -Commit $TemplateCommit -BaseCommit $baseCommit `
                         -CurrentCommit $currentCommit -Status 'Current' -ReadinessIssues $issues
                     continue
                 }
@@ -718,13 +750,23 @@ function Invoke-ServicePipelineRollout {
                     }
                 }
 
+                if ($null -ne $ExpectedBaseCommits) {
+                    $remoteMain = @(Invoke-MaintenanceNative -Executable git `
+                        -Arguments @('ls-remote', '--heads', $target.Url, 'refs/heads/main') `
+                        -Operation 'Recheck approved provider main before push')
+                    $expectedLine = "$($ExpectedBaseCommits[$target.Provider])`trefs/heads/main"
+                    if ($remoteMain.Count -ne 1 -or $remoteMain[0].Trim() -cne $expectedLine) {
+                        throw '[maintenance] Provider main changed during rollout; no branch pushed.'
+                    }
+                }
+
                 # No force push, no merge, and no pipeline recreation.
                 $null = Invoke-MaintenanceNative -Executable git `
                     -Arguments @('-C', $checkout.Path, 'push', 'origin', "HEAD:refs/heads/$branch") `
                     -Operation 'Push pipeline changes'
 
                 if ($checkout.Empty) {
-                    New-ServiceRolloutResult -Target $target -Commit $TemplateCommit `
+                    New-ServiceRolloutResult -Target $target -Commit $TemplateCommit -BaseCommit $baseCommit `
                         -Status 'SeededMain' -ChangedFiles $changedFiles -ReadinessIssues $issues `
                         -Message 'Pipeline scaffold only. Configure branch protection and complete prerequisites before onboarding.'
                     continue
@@ -762,7 +804,7 @@ function Invoke-ServicePipelineRollout {
                 $prUrl = if ($url.Count -eq 1) { $url[0] } else { '' }
 
                 $status = if ($issues.Count -gt 0) { 'DraftPRCreated' } else { 'PRCreated' }
-                New-ServiceRolloutResult -Target $target -Commit $TemplateCommit `
+                New-ServiceRolloutResult -Target $target -Commit $TemplateCommit -BaseCommit $baseCommit `
                     -CurrentCommit $currentCommit -Status $status -ChangedFiles $changedFiles `
                     -ReadinessIssues $issues -PullRequest $prUrl
             }
@@ -778,7 +820,7 @@ function Invoke-ServicePipelineRollout {
                     'Maintenance operation failed. Check repository configuration and local tool access.'
                 }
 
-                New-ServiceRolloutResult -Target $target -Commit $TemplateCommit `
+                New-ServiceRolloutResult -Target $target -Commit $TemplateCommit -BaseCommit $baseCommit `
                     -CurrentCommit $currentCommit -Status 'Failed' `
                     -ChangedFiles $changedFiles -ReadinessIssues $issues -Message $message
             }

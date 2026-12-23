@@ -1,0 +1,22 @@
+# Upload this file from a dedicated, protected-main Buildkite pipeline.
+agents:
+  queue: OpenTofu
+
+env:
+  VAULT_ADDR: "http://vaultdev.gssira.com:8200"
+  VAULT_NAMESPACE: "DevOps"
+  # Explicit exception for your isolated Vault development instance.
+  MAINTENANCE_ALLOW_HTTP_LAB: "true"
+
+steps:
+  - label: ":mag: Audit provider pipeline versions"
+    key: maintenance-audit
+    if: build.branch == "main" && build.pull_request.id == null
+    secrets:
+      VAULT_APPROLE_ROLE_ID: devops_terraform_services_pipeline_maintenance_read_roleid
+      VAULT_APPROLE_SECRET_ID: devops_terraform_services_pipeline_maintenance_read_secretid
+    command: >
+      pwsh -NoProfile -NonInteractive
+      -File scripts/maintenance/invoke-maintenance-ci.ps1
+      -Mode Audit -Phase Audit
+    timeout_in_minutes: 60

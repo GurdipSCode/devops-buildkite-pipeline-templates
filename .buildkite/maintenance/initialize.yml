@@ -1,0 +1,53 @@
+# Upload this file from a dedicated, protected-main Buildkite pipeline.
+agents:
+  queue: OpenTofu
+
+env:
+  VAULT_ADDR: "http://vaultdev.gssira.com:8200"
+  VAULT_NAMESPACE: "DevOps"
+  # Explicit exception for your isolated Vault development instance.
+  MAINTENANCE_ALLOW_HTTP_LAB: "true"
+
+steps:
+  - block: ":clipboard: Initialize provider pipeline"
+    key: maintenance-selection
+    if: build.branch == "main" && build.pull_request.id == null
+    fields:
+      - text: "Provider selection"
+        key: maintenance-providers
+        required: true
+        default: "axiom"
+        hint: "Exactly one existing provider repository, for example teamcity."
+      - select: "Environment readiness"
+        key: maintenance-environment
+        required: true
+        default: "prd"
+        options:
+          - label: "Production"
+            value: "prd"
+          - label: "Development"
+            value: "dev"
+          - label: "Both environments"
+            value: "both"
+      - select: "Missing prerequisites"
+        key: maintenance-incomplete
+        required: true
+        default: "block"
+        options:
+          - label: "Exclude incomplete providers"
+            value: "block"
+          - label: "Allow draft PRs (do not merge until ready)"
+            value: "draft"
+
+  - label: ":mag: Preview initialize provider pipeline"
+    key: maintenance-preview
+    if: build.branch == "main" && build.pull_request.id == null
+    depends_on: maintenance-selection
+    secrets:
+      VAULT_APPROLE_ROLE_ID: devops_terraform_services_pipeline_maintenance_read_roleid
+      VAULT_APPROLE_SECRET_ID: devops_terraform_services_pipeline_maintenance_read_secretid
+    command: >
+      pwsh -NoProfile -NonInteractive
+      -File scripts/maintenance/invoke-maintenance-ci.ps1
+      -Mode Initialize -Phase Preview
+    timeout_in_minutes: 60

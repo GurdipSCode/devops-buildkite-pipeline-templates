@@ -27,7 +27,8 @@ param(
 
     [switch]$Apply,
 
-    [switch]$AllowIncomplete
+    [switch]$AllowIncomplete,
+    [System.Collections.IDictionary]$ExpectedBaseCommits
 )
 
 . (Join-Path $PSScriptRoot 'maintenance-common.ps1')
