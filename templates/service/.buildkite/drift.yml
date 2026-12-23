@@ -1,0 +1,22 @@
+# Standalone scheduled/manual read-only drift pipeline.
+# Never performs an apply or changes the remote state.
+agents:
+  queue: OpenTofu
+
+env:
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+
+steps:
+  - label: ":mag: Detect infrastructure drift"
+    key: drift
+    if: build.branch == "main" && build.pull_request.id == null
+    concurrency: 1
+    concurrency_group: "opentofu/${VAULT_NAMESPACE}"
+    secrets:
+      VAULT_APPROLE_ROLE_ID: "${VAULT_ROLE_ID_SECRET_KEY}"
+      VAULT_APPROLE_SECRET_ID: "${VAULT_SECRET_ID_SECRET_KEY}"
+    command: pwsh -NoProfile -NonInteractive -File .buildkite/bootstrap.ps1 -Action drift
+    # Runner uses tofu plan -refresh-only -detailed-exitcode.
+    # Exit 0 = clean; exit 2 = drift (report and fail the gate);
+    # execution errors also fail. Do not publish raw plans or state.

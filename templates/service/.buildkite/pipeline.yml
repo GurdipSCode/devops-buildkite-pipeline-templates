@@ -1,0 +1,7 @@
+agents:
+  queue: OpenTofu
+
+steps:
+  - label: ":pipeline: Load service pipeline"
+    key: upload-service-pipeline
+    command: pwsh -NoProfile -NonInteractive -File .buildkite/bootstrap.ps1 -Action upload

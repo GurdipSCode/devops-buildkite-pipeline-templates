@@ -1,0 +1,43 @@
+# Shared, credential-free quality gates.
+# Upload independently for PRs, or together with deploy.yml for main.
+# Requires the Windows OpenTofu agent toolchain.
+agents:
+  queue: OpenTofu
+
+env:
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+
+steps:
+  - label: ":terraform: OpenTofu format"
+    key: tofu-fmt
+    command: pwsh -NoProfile -NonInteractive -File .buildkite/bootstrap.ps1 -Action format
+
+  - label: ":mag: TFLint"
+    key: tofu-lint
+    command: pwsh -NoProfile -NonInteractive -File .buildkite/bootstrap.ps1 -Action lint
+
+  - label: ":shield: Checkov"
+    key: tofu-checkov
+    command: pwsh -NoProfile -NonInteractive -File .buildkite/bootstrap.ps1 -Action checkov
+
+  - label: ":shield: Trivy"
+    key: tofu-security
+    command: pwsh -NoProfile -NonInteractive -File .buildkite/bootstrap.ps1 -Action trivy
+
+  - label: ":terraform: Validate configuration"
+    key: tofu-validate
+    depends_on:
+      - tofu-fmt
+    command: pwsh -NoProfile -NonInteractive -File .buildkite/bootstrap.ps1 -Action validate
+
+  # New bootstrap action: runs reviewed mock-only tests, without Vault
+  # authentication, backend access or real provider credentials.
+  - label: ":test_tube: OpenTofu module tests"
+    key: tofu-test
+    depends_on:
+      - tofu-validate
+    command: pwsh -NoProfile -NonInteractive -File .buildkite/bootstrap.ps1 -Action test
+
+# GitGuardian is enforced as a required GitHub status check.
+# No GitGuardian token is injected into pull-request agents.

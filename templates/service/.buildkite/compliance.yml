@@ -1,0 +1,23 @@
+# Standalone scheduled/manual compliance pipeline.
+# All checks are read-only with respect to managed infrastructure.
+agents:
+  queue: OpenTofu
+
+env:
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+
+steps:
+  - label: ":shield: Assess infrastructure compliance"
+    key: compliance
+    if: build.branch == "main" && build.pull_request.id == null
+    concurrency: 1
+    concurrency_group: "opentofu/${VAULT_NAMESPACE}"
+    secrets:
+      VAULT_APPROLE_ROLE_ID: "${VAULT_ROLE_ID_SECRET_KEY}"
+      VAULT_APPROLE_SECRET_ID: "${VAULT_SECRET_ID_SECRET_KEY}"
+    command: pwsh -NoProfile -NonInteractive -File .buildkite/bootstrap.ps1 -Action compliance
+    # Runner runs trusted OPA policy tests and evaluates a fresh plan.
+    # If configured, run Mondoo and publish sanitized Kosli evidence.
+    # Any mandatory policy/scan failure must fail the step.
+    # Never apply the compliance plan or publish raw plan/state JSON.

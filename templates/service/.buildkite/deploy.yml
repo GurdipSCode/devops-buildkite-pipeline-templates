@@ -1,0 +1,54 @@
+# Upload with validate.yml in the same trusted main-branch build.
+# Requires the new plan-checked and apply-approved bootstrap actions.
+agents:
+  queue: OpenTofu
+
+env:
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+
+steps:
+  - label: ":terraform: Plan and enforce OPA policies"
+    key: plan
+    concurrency: 1
+    concurrency_group: "opentofu/${VAULT_NAMESPACE}"
+    if: build.branch == "main" && build.pull_request.id == null
+    depends_on:
+      - tofu-fmt
+      - tofu-lint
+      - tofu-checkov
+      - tofu-security
+      - tofu-validate
+      - tofu-test
+    secrets:
+      VAULT_APPROLE_ROLE_ID: "${VAULT_ROLE_ID_SECRET_KEY}"
+      VAULT_APPROLE_SECRET_ID: "${VAULT_SECRET_ID_SECRET_KEY}"
+    command: pwsh -NoProfile -NonInteractive -File .buildkite/bootstrap.ps1 -Action plan-checked
+    # The trusted runner must explicitly upload ONLY the encrypted plan
+    # and its non-sensitive integrity manifest after all checks pass.
+    # Do not use artifact_paths: tfplan or publish raw plan JSON.
+
+  - block: ":lock: Approve OpenTofu deployment"
+    key: approve
+    if: build.branch == "main" && build.pull_request.id == null
+    depends_on: plan
+    prompt: "Review the plan summary and enter the approval checksum from the plan annotation. This is a non-secret plan identifier."
+    fields:
+      - text: "Approval checksum (SHA-256)"
+        key: approved-plan-checksum
+        required: true
+        format: "^[0-9A-Fa-f]{64}$"
+    submit: "Approve deployment"
+
+  - label: ":rocket: Apply approved plan"
+    key: apply
+    if: build.branch == "main" && build.pull_request.id == null
+    depends_on: approve
+    concurrency: 1
+    concurrency_group: "opentofu/${VAULT_NAMESPACE}"
+    secrets:
+      VAULT_APPROLE_ROLE_ID: "${VAULT_ROLE_ID_SECRET_KEY}"
+      VAULT_APPROLE_SECRET_ID: "${VAULT_SECRET_ID_SECRET_KEY}"
+    command: pwsh -NoProfile -NonInteractive -File .buildkite/bootstrap.ps1 -Action apply-approved
+    # The runner retrieves and verifies the exact approved artifact
+    # before apply, then records the outcome and safe audit evidence.
