@@ -63,6 +63,16 @@ function Invoke-CiRollout {
     $failed = $false
     $diagnostic = ''
     try {
+        # Buildkite jobs must see the actual executable through their service
+        # account PATH. Do not rely on an interactive administrator's PATH.
+        foreach ($tool in @('git', 'gh')) {
+            $available = @(Get-Command -Name $tool -CommandType Application -ErrorAction SilentlyContinue)
+            if ($available.Count -eq 0) {
+                throw "[maintenance] Required executable '$tool' was not found in the Buildkite agent PATH. Install it on the agent and restart its service."
+            }
+            Write-Host "[OK] Required executable available: $tool"
+        }
+
         & (Join-Path $PSScriptRoot $entryPoints[$Mode]) @arguments | ForEach-Object {
             # Preserve the maintenance scripts' structured, sanitized report rows.
             $rows.Add($_)
@@ -72,7 +82,25 @@ function Invoke-CiRollout {
         $failed = $true
         $diagnostic = if ($_.Exception.Message.StartsWith('[maintenance] ', [StringComparison]::Ordinal)) {
             $_.Exception.Message.Substring('[maintenance] '.Length)
-        } else { 'Unexpected maintenance failure. Verify agent tools and repository access.' }
+        } else {
+            # Keep the underlying exception message, invocation text, full
+            # paths and native stderr out of logs. They may contain secrets.
+            $errorType = $_.Exception.GetType().Name
+            $category = [string]$_.CategoryInfo.Category
+            $locations = @(
+                foreach ($match in [regex]::Matches(
+                    [string]$_.ScriptStackTrace,
+                    '(?i)(?<file>maintenance-common|audit-template-versions|initialize-service-repository|update-service-pipelines|invoke-maintenance-ci|ci-common)\.ps1:\s*line\s+(?<number>[0-9]{1,7})'
+                )) {
+                    "$($match.Groups['file'].Value).ps1:$($match.Groups['number'].Value)"
+                }
+            )
+            $where = if ($locations.Count -gt 0) {
+                ($locations | Select-Object -First 4) -join ' -> '
+            } else { 'source location unavailable' }
+
+            "Unexpected maintenance failure. Type: $errorType; category: $category; location: $where."
+        }
         Write-Warning $diagnostic
     }
     [pscustomobject]@{ Rows = $rows.ToArray(); Failed = $failed; Diagnostic = $diagnostic }
