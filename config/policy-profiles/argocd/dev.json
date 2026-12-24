@@ -1,0 +1,12 @@
+{
+  "platform": {
+    "environment": "dev",
+    "approved_provider_sources": [
+      "registry.terraform.io/argoproj-labs/argocd"
+    ],
+    "protected_resource_types": [
+      "argocd_application"
+    ],
+    "max_managed_changes": 25
+  }
+}

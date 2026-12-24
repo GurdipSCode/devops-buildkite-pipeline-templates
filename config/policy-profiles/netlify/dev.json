@@ -1,0 +1,10 @@
+{
+  "platform": {
+    "environment": "dev",
+    "approved_provider_sources": [
+      "registry.terraform.io/netlify/netlify"
+    ],
+    "protected_resource_types": [],
+    "max_managed_changes": 25
+  }
+}

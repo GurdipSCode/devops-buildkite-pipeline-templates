@@ -1,0 +1,12 @@
+{
+  "platform": {
+    "environment": "prd",
+    "approved_provider_sources": [
+      "registry.terraform.io/jianyuan/sentry"
+    ],
+    "protected_resource_types": [
+      "sentry_project"
+    ],
+    "max_managed_changes": 25
+  }
+}

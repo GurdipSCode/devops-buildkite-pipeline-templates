@@ -1,0 +1,14 @@
+{
+  "platform": {
+    "environment": "dev",
+    "approved_provider_sources": [
+      "registry.terraform.io/hashicorp/vault"
+    ],
+    "protected_resource_types": [
+      "vault_namespace",
+      "vault_mount",
+      "vault_auth_backend"
+    ],
+    "max_managed_changes": 25
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "platform": {
+    "environment": "dev",
+    "approved_provider_sources": [
+      "registry.terraform.io/checkly/checkly"
+    ],
+    "protected_resource_types": [
+      "checkly_check"
+    ],
+    "max_managed_changes": 25
+  }
+}

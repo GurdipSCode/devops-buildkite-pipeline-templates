@@ -1,0 +1,12 @@
+{
+  "platform": {
+    "environment": "prd",
+    "approved_provider_sources": [
+      "registry.terraform.io/buildkite/buildkite"
+    ],
+    "protected_resource_types": [
+      "buildkite_pipeline"
+    ],
+    "max_managed_changes": 25
+  }
+}

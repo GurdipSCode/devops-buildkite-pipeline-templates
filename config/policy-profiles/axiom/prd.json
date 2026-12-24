@@ -1,0 +1,12 @@
+{
+  "platform": {
+    "environment": "prd",
+    "approved_provider_sources": [
+      "registry.terraform.io/axiomhq/axiom"
+    ],
+    "protected_resource_types": [
+      "axiom_dataset"
+    ],
+    "max_managed_changes": 25
+  }
+}

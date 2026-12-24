@@ -1,0 +1,10 @@
+{
+  "platform": {
+    "environment": "prd",
+    "approved_provider_sources": [
+      "registry.terraform.io/archestra-ai/archestra"
+    ],
+    "protected_resource_types": [],
+    "max_managed_changes": 25
+  }
+}

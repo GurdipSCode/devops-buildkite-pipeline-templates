@@ -1,0 +1,13 @@
+{
+  "platform": {
+    "environment": "prd",
+    "approved_provider_sources": [
+      "registry.terraform.io/grafana/grafana"
+    ],
+    "protected_resource_types": [
+      "grafana_folder",
+      "grafana_data_source"
+    ],
+    "max_managed_changes": 25
+  }
+}

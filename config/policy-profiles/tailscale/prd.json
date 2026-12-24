@@ -1,0 +1,12 @@
+{
+  "platform": {
+    "environment": "prd",
+    "approved_provider_sources": [
+      "registry.terraform.io/tailscale/tailscale"
+    ],
+    "protected_resource_types": [
+      "tailscale_acl"
+    ],
+    "max_managed_changes": 25
+  }
+}

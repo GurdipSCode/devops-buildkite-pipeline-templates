@@ -1,0 +1,12 @@
+{
+  "platform": {
+    "environment": "prd",
+    "approved_provider_sources": [
+      "registry.terraform.io/octopusdeploy/octopusdeploy"
+    ],
+    "protected_resource_types": [
+      "octopusdeploy_project"
+    ],
+    "max_managed_changes": 25
+  }
+}

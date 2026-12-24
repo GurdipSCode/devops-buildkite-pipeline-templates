@@ -1,0 +1,12 @@
+{
+  "platform": {
+    "environment": "prd",
+    "approved_provider_sources": [
+      "registry.terraform.io/kestra-io/kestra"
+    ],
+    "protected_resource_types": [
+      "kestra_flow"
+    ],
+    "max_managed_changes": 25
+  }
+}

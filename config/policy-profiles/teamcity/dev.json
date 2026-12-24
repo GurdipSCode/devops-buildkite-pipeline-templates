@@ -1,0 +1,12 @@
+{
+  "platform": {
+    "environment": "dev",
+    "approved_provider_sources": [
+      "registry.terraform.io/jetbrains/teamcity"
+    ],
+    "protected_resource_types": [
+      "teamcity_project"
+    ],
+    "max_managed_changes": 25
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "platform": {
+    "environment": "dev",
+    "approved_provider_sources": [
+      "registry.terraform.io/ngrok/ngrok"
+    ],
+    "protected_resource_types": [
+      "ngrok_reserved_domain"
+    ],
+    "max_managed_changes": 25
+  }
+}

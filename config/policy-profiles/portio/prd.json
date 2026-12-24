@@ -1,0 +1,12 @@
+{
+  "platform": {
+    "environment": "prd",
+    "approved_provider_sources": [
+      "registry.terraform.io/port-labs/port-labs"
+    ],
+    "protected_resource_types": [
+      "port_blueprint"
+    ],
+    "max_managed_changes": 25
+  }
+}

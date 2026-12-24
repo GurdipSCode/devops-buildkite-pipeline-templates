@@ -1,0 +1,12 @@
+{
+  "platform": {
+    "environment": "dev",
+    "approved_provider_sources": [
+      "registry.terraform.io/cloudflare/cloudflare"
+    ],
+    "protected_resource_types": [
+      "cloudflare_zone"
+    ],
+    "max_managed_changes": 25
+  }
+}

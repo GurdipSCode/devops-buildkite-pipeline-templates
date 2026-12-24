@@ -1,0 +1,12 @@
+{
+  "platform": {
+    "environment": "dev",
+    "approved_provider_sources": [
+      "registry.terraform.io/cloudsmith-io/cloudsmith"
+    ],
+    "protected_resource_types": [
+      "cloudsmith_repository"
+    ],
+    "max_managed_changes": 25
+  }
+}

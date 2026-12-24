@@ -1,0 +1,12 @@
+{
+  "platform": {
+    "environment": "dev",
+    "approved_provider_sources": [
+      "registry.terraform.io/elastic/elasticstack"
+    ],
+    "protected_resource_types": [
+      "elasticstack_elasticsearch_index"
+    ],
+    "max_managed_changes": 25
+  }
+}

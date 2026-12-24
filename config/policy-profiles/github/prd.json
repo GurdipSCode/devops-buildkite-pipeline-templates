@@ -1,0 +1,12 @@
+{
+  "platform": {
+    "environment": "prd",
+    "approved_provider_sources": [
+      "registry.terraform.io/integrations/github"
+    ],
+    "protected_resource_types": [
+      "github_repository"
+    ],
+    "max_managed_changes": 25
+  }
+}

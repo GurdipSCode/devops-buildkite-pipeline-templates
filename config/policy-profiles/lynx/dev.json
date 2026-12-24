@@ -1,0 +1,12 @@
+{
+  "platform": {
+    "environment": "dev",
+    "approved_provider_sources": [
+      "registry.terraform.io/clivern/lynx"
+    ],
+    "protected_resource_types": [
+      "lynx_user"
+    ],
+    "max_managed_changes": 25
+  }
+}
