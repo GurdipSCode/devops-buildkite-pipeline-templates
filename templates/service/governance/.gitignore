@@ -1,0 +1,61 @@
+# OpenTofu/Terraform working directories and plugin cache
+.terraform/
+.tofu/
+.terraform.d/
+.plugin-cache/
+
+# Keep the reviewed dependency lock file version controlled
+!.terraform.lock.hcl
+
+# State and local state backups
+*.tfstate
+*.tfstate.*
+*.tfstate*
+.terraform.tfstate.lock.info
+
+# Saved plans and plan exports can contain secrets
+tfplan
+tfplan.*
+*.tfplan
+*.tfplan.*
+*.plan
+*.plan.*
+plan.json
+
+# Environment inputs and local credentials
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+!*.tfvars.json.example
+.env
+.env.*
+!.env.example
+.terraformrc
+terraform.rc
+.tofurc
+tofu.rc
+*.key
+*.pfx
+*.p12
+*.pem
+
+# Unreviewed local overrides
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Transient pipeline files and scanner reports
+.runtime/
+artifacts/
+reports/
+crash.log
+crash.*.log
+*.log
+
+# Local tool/IDE files
+lefthook-local.yml
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

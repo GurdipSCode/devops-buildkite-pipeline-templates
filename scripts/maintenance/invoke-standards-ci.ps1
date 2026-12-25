@@ -1,0 +1,160 @@
+#requires -Version 7.4
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)]
+    [ValidateSet('Preview', 'Apply')]
+    [string]$Phase
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+
+$root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$slug = 'devops-platform-opentofu-standards-sync'
+$commit = [string]$env:BUILDKITE_COMMIT
+if ($env:BUILDKITE -cne 'true' -or $env:BUILDKITE_BRANCH -cne 'main' -or
+    $env:BUILDKITE_PULL_REQUEST -cne 'false' -or $env:BUILDKITE_PIPELINE_SLUG -cne $slug -or
+    $commit -cnotmatch '^(?:[0-9a-f]{40}|[0-9a-f]{64})$' -or
+    $env:BUILDKITE_BUILD_ID -cnotmatch '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' -or
+    $env:BUILDKITE_JOB_ID -cnotmatch '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$') {
+    throw 'Standards sync is restricted to the registered Buildkite pipeline on protected main.'
+}
+
+$helper = Join-Path $PSScriptRoot 'ci-common.ps1'
+if (-not (Test-Path -LiteralPath $helper -PathType Leaf)) {
+    throw 'Missing existing maintenance helper: scripts/maintenance/ci-common.ps1'
+}
+. $helper
+foreach ($name in @('Get-CiMetadata','Invoke-CiBuildkite','Get-CiChecksum','Assert-CiChecksum','Set-CiGitHubCredential','Get-CiProviderSelection')) {
+    if (-not (Get-Command $name -CommandType Function -ErrorAction SilentlyContinue)) {
+        throw "Missing maintenance dependency: $name"
+    }
+}
+$executables = @{}
+foreach ($name in @('git','gh','python','buildkite-agent')) {
+    $commands = @(Get-Command $name -CommandType Application -ErrorAction SilentlyContinue)
+    if ($commands.Count -eq 0) { throw "Required executable '$name' not found on agent PATH." }
+    $executables[$name] = $commands[0].Source
+}
+$head = @(& $executables['git'] -C $root rev-parse HEAD 2>$null)
+if ($LASTEXITCODE -ne 0 -or $head.Count -ne 1 -or $head[0].Trim() -cne $commit) {
+    throw 'Repository HEAD differs from the Buildkite commit.'
+}
+& $executables['python'] -I -B -c 'import sys; sys.exit(0 if sys.version_info >= (3,10) else 1)'
+if ($LASTEXITCODE -ne 0) { throw 'Python 3.10 or later is required.' }
+
+$roleId = [string]$env:VAULT_APPROLE_ROLE_ID
+$secretId = [string]$env:VAULT_APPROLE_SECRET_ID
+$work = Join-Path ([IO.Path]::GetTempPath()) ("standards-" + [guid]::NewGuid().ToString('N'))
+$reportDir = "reports/standards/$($env:BUILDKITE_JOB_ID)"
+$engine = Join-Path $PSScriptRoot 'standards-sync.py'
+$locationPushed = $false
+try {
+    $null = New-Item -ItemType Directory -Path $work
+    Push-Location $root
+    $locationPushed = $true
+    $null = New-Item -ItemType Directory -Path $reportDir -Force
+    if ($Phase -eq 'Preview') {
+        $mode = Get-CiMetadata -Key 'standards-mode'
+        if ($mode -cnotin @('audit','sync')) { throw 'Invalid standards mode.' }
+        $selection = Get-CiProviderSelection -Value (Get-CiMetadata -Key 'standards-providers')
+        $providers = if ($selection.All) { 'all' } else { $selection.Names -join ',' }
+        $report = "$reportDir/standards-preview.json"
+        $argsList = @('--commit',$commit,'--work',$work,'--output',$report,'preview','--mode',$mode,'--providers',$providers)
+        $access = 'read'
+    }
+    else {
+        $previewJob = Get-CiMetadata -Key 'standards-preview-job'
+        if ($previewJob -cnotmatch '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$') { throw 'Invalid preview job ID.' }
+        $approvedChecksum = (Get-CiMetadata -Key 'standards-approved-checksum').ToLowerInvariant()
+        $downloadDir = Join-Path $work 'approved'
+        $null = New-Item -ItemType Directory -Path $downloadDir
+        $relativePreview = "reports/standards/$previewJob/standards-preview.json"
+        $null = Invoke-CiBuildkite -Arguments @('artifact','download',$relativePreview,$downloadDir,'--step',$previewJob,'--build',$env:BUILDKITE_BUILD_ID)
+        $approvedPath = Join-Path $downloadDir $relativePreview
+        Assert-CiChecksum -Path $approvedPath -Expected $approvedChecksum
+        $approved = Get-Content -LiteralPath $approvedPath -Raw | ConvertFrom-Json -AsHashtable
+        if ($approved.mode -cne 'sync' -or $approved.preview_failed -ne $false -or
+            $approved.pipeline_slug -cne $slug -or $approved.build_id -cne $env:BUILDKITE_BUILD_ID -or
+            $approved.template_commit -cne $commit -or $approved.preview_job_id -cne $previewJob) {
+            throw 'The approved preview belongs to a different or unsuccessful build.'
+        }
+        $eligibleCount = @($approved.rows | Where-Object { $_.status -ceq 'WouldCreatePR' }).Count
+        if ($eligibleCount -eq 0) { throw 'No eligible approved changes.' }
+        $report = "$reportDir/standards-apply.json"
+        $argsList = @('--commit',$commit,'--work',$work,'--output',$report,'apply','--approved',$approvedPath,'--checksum',$approvedChecksum,'--preview-job-id',$previewJob)
+        $access = 'write'
+    }
+
+    Set-CiGitHubCredential -Access $access -WorkDirectory $work -RoleId $roleId -SecretId $secretId
+    $roleId = $null
+    $secretId = $null
+    & $executables['python'] -I -B $engine @argsList
+    $exitCode = $LASTEXITCODE
+    Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
+    if ($exitCode -ne 0 -or -not (Test-Path -LiteralPath $report -PathType Leaf)) {
+        throw 'Standards engine failed before generating a report.'
+    }
+
+    $null = Invoke-CiBuildkite -Arguments @('artifact','upload',$report)
+    $result = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json -AsHashtable
+    $rows = @($result.rows)
+    $annotation = [System.Collections.Generic.List[string]]::new()
+    $annotation.Add("## Repository standards $Phase")
+    $annotation.Add('')
+    if ($result.diagnostic) { $annotation.Add([string]$result.diagnostic) }
+    foreach ($row in $rows) {
+        $annotation.Add("- **$($row.provider)** : $($row.status)")
+        Write-Host "$($row.provider) : $($row.status)"
+        if ($row.Contains('files')) {
+            foreach ($change in @($row.files)) {
+                $annotation.Add("  - $($change.action): $($change.path)")
+            }
+            foreach ($item in (@($row.conflicts) + @($row.deferred))) {
+                $annotation.Add("  - $($item.path): $($item.reason)")
+            }
+        }
+        if ($row.Contains('pull_request') -and $row.pull_request) {
+            $annotation.Add("  - $($row.pull_request)")
+        }
+        if ($row.Contains('message') -and $row.message) {
+            $annotation.Add("  - $($row.message)")
+        }
+    }
+    $annotation.Add('')
+    $annotation.Add("Artifact: $report")
+
+    if ($Phase -eq 'Preview') {
+        $hash = Get-CiChecksum -Path $report
+        $annotation.Add("Preview SHA-256: **$hash**")
+        $failed = $result.preview_failed
+        $eligible = @($rows | Where-Object { $_.status -ceq 'WouldCreatePR' })
+    }
+    else {
+        $failed = $result.failed -or $rows.Count -ne $eligibleCount -or
+            @($rows | Where-Object { $_.status -cnotin @('CreatedPR','ExistingPR') }).Count -gt 0
+    }
+    $style = if ($failed) { 'error' } elseif ($Phase -eq 'Preview' -and
+        @($rows | Where-Object { $_.status -cin @('Conflict','Deferred','EmptyRepository') -or @($_.deferred).Count -gt 0 }).Count -gt 0) { 'warning' } else { 'info' }
+    $null = Invoke-CiBuildkite -Arguments @('annotate','--context',"standards-$Phase",'--style',$style) -InputText ($annotation -join [Environment]::NewLine)
+    if ($failed) { throw 'Standards operation reported errors. Review the artifact before retrying.' }
+    if ($Phase -eq 'Preview' -and $mode -ceq 'sync' -and $eligible.Count -gt 0) {
+        $null = Invoke-CiBuildkite -Arguments @('meta-data','set','standards-preview-job',$env:BUILDKITE_JOB_ID)
+        $null = Invoke-CiBuildkite -Arguments @('pipeline','upload','.buildkite/maintenance/standards-approved.yml')
+    }
+    elseif ($Phase -eq 'Preview') {
+        Write-Host '[OK] Read-only audit or no eligible changes. No write step uploaded.'
+    }
+}
+finally {
+    $roleId = $null
+    $secretId = $null
+    foreach ($name in @('GH_TOKEN','VAULT_TOKEN','VAULT_APPROLE_ROLE_ID','VAULT_APPROLE_SECRET_ID')) {
+        [Environment]::SetEnvironmentVariable($name, $null, 'Process')
+    }
+    if ($locationPushed) { Pop-Location }
+    if (Test-Path -LiteralPath $work) {
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}

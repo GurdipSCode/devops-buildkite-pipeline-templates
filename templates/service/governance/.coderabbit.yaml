@@ -1,0 +1,107 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-GB
+early_access: false
+
+reviews:
+  profile: assertive
+  auto_approvals:
+    enabled: false
+  high_level_summary: true
+  review_status: true
+  collapse_walkthrough: false
+  poem: false
+
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    drafts: false
+
+  path_filters:
+    - "!**/.terraform/providers/**"
+    - "!**/.idea/**"
+
+  path_instructions:
+    - path: "**/*.{tf,tofu}"
+      instructions: |
+        Review infrastructure design, idempotency, dependencies, provider
+        compatibility, meaningful variable validation and resource lifecycle.
+        Flag hardcoded secrets, overly broad access, unexpected replacement,
+        destructive changes and unstable for_each keys.
+        Review import and moved blocks for safe migration.
+        Assess sensitive outputs and state exposure. Credentials and backend
+        authentication must be injected from HashiCorp Vault at runtime.
+        Prefer explicit provider constraints and a committed lock file.
+
+    - path: "**/backend.tf"
+      instructions: |
+        Review the Lynx HTTP backend contract. Backend addresses and credentials
+        must be provided at runtime, not committed to source. Flag local-state
+        fallback, disabled locking, unsafe migration and backend changes that
+        could point an environment to the wrong state.
+
+    - path: "**/*.{tfvars,tfvars.json}"
+      instructions: |
+        Flag any credential or sensitive runtime configuration committed here.
+        Prefer reviewed non-secret configuration catalogues; Vault supplies
+        environment credentials and backend settings.
+
+    - path: "resources/**/*.json"
+      instructions: |
+        Review schema, resource names, stable identities, intended environment
+        and the impact of adding, removing or renaming catalogue entries.
+        Flag sensitive values and unintentional changes to managed identity.
+
+    - path: "**/*.tofutest.hcl"
+      instructions: |
+        Check that tests mock external providers where appropriate, assert
+        concrete resource arguments and behaviour, cover negative validation
+        cases, and never require live credentials or infrastructure changes.
+        Reject trivial pass-only tests.
+
+    - path: "**/*.ps1"
+      instructions: |
+        Review PowerShell 7 compatibility, native command exit codes,
+        parameter validation, error handling, idempotency and cleanup.
+        Flag leaked credentials, insecure transport and unsafe logging.
+        Keep shared runtime implementation in the central templates repository.
+
+    - path: ".buildkite/**"
+      instructions: |
+        Verify the reviewed shared-template commit pin, OpenTofu queue,
+        required validation and security gates, scoped Vault AppRole access,
+        integrity checks for saved plans, and separate human apply approval.
+        Never allow failed mandatory checks to be bypassed.
+        PR validation must not perform production infrastructure apply.
+
+    - path: "**/*.rego"
+      instructions: |
+        Review policy correctness, missing inputs, provider allowlists,
+        destructive change controls, bypass risks and meaningful test coverage.
+        Keep central policies authoritative.
+
+    - path: "**/policy-profiles/**/*.json"
+      instructions: |
+        Check environment identity, provider source allowlists and destructive
+        change controls. Flag relaxed production thresholds.
+
+    - path: "**/*.md"
+      instructions: |
+        Check operational instructions, prerequisites and recovery guidance
+        against the actual implementation. Do not expose credentials or state.
+
+  # Buildkite already runs the authoritative scanner suite:
+  # GitGuardian, tfsec, TFLint and other configured security checks.
+  tools:
+    tflint:
+      enabled: false
+    trivy:
+      enabled: false
+    trufflehog:
+      enabled: false
+    gitleaks:
+      enabled: false
+    checkov:
+      enabled: false
+
+chat:
+  auto_reply: true

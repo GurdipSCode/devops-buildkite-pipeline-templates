@@ -1,0 +1,36 @@
+# Uploaded only after a successful eligible sync preview.
+agents:
+  queue: OpenTofu
+
+env:
+  VAULT_ADDR: "http://vaultdev.gssira.com:8200"
+  VAULT_NAMESPACE: "DevOps"
+  MAINTENANCE_ALLOW_HTTP_LAB: "true"
+
+steps:
+  - block: ":lock: Approve repository standards changes"
+    key: standards-approval
+    if: build.branch == "main" && build.pull_request.id == null
+    depends_on: standards-preview
+    prompt: "Review standards-preview.json and the listed conflicts/deferred providers. Enter the SHA-256 shown in the preview annotation."
+    fields:
+      - text: "Preview SHA-256"
+        key: standards-approved-checksum
+        required: true
+        format: "^[0-9a-fA-F]{64}$"
+    submit: "Approve PR creation"
+
+  - label: ":github: Create reviewed standards PRs"
+    key: standards-apply
+    if: build.branch == "main" && build.pull_request.id == null
+    depends_on: standards-approval
+    concurrency: 1
+    concurrency_group: "devops-platform-pipeline-maintenance"
+    secrets:
+      VAULT_APPROLE_ROLE_ID: devops_terraform_services_pipeline_maintenance_write_roleid
+      VAULT_APPROLE_SECRET_ID: devops_terraform_services_pipeline_maintenance_write_secretid
+    command: >
+      pwsh -NoProfile -NonInteractive
+      -File scripts/maintenance/invoke-standards-ci.ps1
+      -Phase Apply
+    timeout_in_minutes: 60

@@ -1,0 +1,19 @@
+version: 2
+
+# A detected secret must fail ggshield; never print the secret.
+exit_zero: false
+verbose: false
+insecure: false
+max_commits_for_hook: 100
+
+secret:
+  show_secrets: false
+  ignore_known_secrets: false
+
+  # Exclude generated provider binaries, not infrastructure source or state.
+  ignored_paths:
+    - ".terraform/providers/**/*"
+    - "**/.terraform/providers/**/*"
+
+  ignored_detectors: []
+  ignored_matches: []

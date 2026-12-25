@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "files": [
+    {
+      "path": ".coderabbit.yaml",
+      "mode": "managed"
+    },
+    {
+      "path": ".gitguardian.yaml",
+      "mode": "managed"
+    },
+    {
+      "path": ".mergify.yml",
+      "mode": "render"
+    },
+    {
+      "path": ".gitignore",
+      "mode": "merge"
+    },
+    {
+      "path": ".editorconfig",
+      "mode": "managed"
+    },
+    {
+      "path": ".prettierrc.yaml",
+      "mode": "managed"
+    },
+    {
+      "path": ".prettierignore",
+      "mode": "managed"
+    },
+    {
+      "path": "lefthook.yml",
+      "mode": "managed"
+    },
+    {
+      "path": "renovate.json",
+      "mode": "managed"
+    },
+    {
+      "path": "cliff.toml",
+      "mode": "managed"
+    },
+    {
+      "path": "scripts/hooks/validate-commit-message.ps1",
+      "mode": "managed"
+    },
+    {
+      "path": ".github/CODEOWNERS",
+      "mode": "seed-only"
+    },
+    {
+      "path": ".github/pull_request_template.md",
+      "mode": "seed-only"
+    },
+    {
+      "path": "docs/architecture.md",
+      "mode": "seed-only"
+    },
+    {
+      "path": "docs/operations.md",
+      "mode": "seed-only"
+    },
+    {
+      "path": "docs/recovery.md",
+      "mode": "seed-only"
+    },
+    {
+      "path": "docs/adr/0000-template.md",
+      "mode": "seed-only"
+    },
+    {
+      "path": "README-repository-governance.md",
+      "mode": "seed-only"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+# Local early feedback; Buildkite remains the binding validation gate.
+# Requires Lefthook 1.10.10+, OpenTofu, ggshield and PowerShell 7 on PATH.
+pre-commit:
+  parallel: true
+  commands:
+    opentofu-format:
+      glob:
+        - "*.tf"
+        - "**/*.tf"
+        - "*.tofu"
+        - "**/*.tofu"
+        - "*.tfvars"
+        - "**/*.tfvars"
+        - "*.tofutest.hcl"
+        - "**/*.tofutest.hcl"
+      run: tofu fmt -check -recursive
+
+    gitguardian:
+      run: ggshield secret scan pre-commit
+
+commit-msg:
+  commands:
+    conventional-commit:
+      run: pwsh -NoProfile -NonInteractive -File scripts/hooks/validate-commit-message.ps1 {1}

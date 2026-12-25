@@ -1,0 +1,42 @@
+[changelog]
+header = "# Changelog\n\nInfrastructure and repository changes.\n"
+body = """
+{% if version -%}
+## {{ version }} - {{ timestamp | date(format="%Y-%m-%d") }}
+{% else -%}
+## Unreleased
+{% endif -%}
+{% for group, items in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim }}
+{% for commit in items -%}
+- {% if commit.breaking %}**BREAKING**: {% endif %}{% if commit.scope %}**{{ commit.scope }}:** {% endif %}{{ commit.message | trim }} ({{ commit.id | truncate(length=7, end="") }})
+{% endfor %}
+{% endfor -%}
+"""
+trim = true
+footer = ""
+
+[git]
+conventional_commits = true
+filter_unconventional = false
+filter_commits = false
+split_commits = false
+protect_breaking_commits = true
+tag_pattern = '^v[0-9]+\.[0-9]+\.[0-9]+$'
+sort_commits = "oldest"
+
+commit_parsers = [
+  { message = "^feat", group = "01 Features" },
+  { message = "^fix", group = "02 Fixes" },
+  { message = "^security", group = "03 Security" },
+  { message = "^infra", group = "04 Infrastructure" },
+  { message = "^(deps|build)", group = "05 Dependencies and builds" },
+  { message = "^refactor", group = "06 Refactoring" },
+  { message = "^(perf|style)", group = "07 Improvements" },
+  { message = "^test", group = "08 Tests" },
+  { message = "^ci", group = "09 CI/CD" },
+  { message = "^docs", group = "10 Documentation" },
+  { message = "^revert", group = "11 Reverts" },
+  { message = "^chore", group = "12 Maintenance" },
+  { message = ".*", group = "13 Other changes" }
+]

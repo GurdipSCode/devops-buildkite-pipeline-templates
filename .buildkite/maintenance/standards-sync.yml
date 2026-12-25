@@ -1,0 +1,40 @@
+agents:
+  queue: OpenTofu
+
+env:
+  VAULT_ADDR: "http://vaultdev.gssira.com:8200"
+  VAULT_NAMESPACE: "DevOps"
+  MAINTENANCE_ALLOW_HTTP_LAB: "true"
+
+steps:
+  - block: ":clipboard: Select repository standards rollout"
+    key: standards-selection
+    if: build.branch == "main" && build.pull_request.id == null
+    fields:
+      - select: "Operation"
+        key: standards-mode
+        required: true
+        default: audit
+        options:
+          - label: "Audit (read only)"
+            value: audit
+          - label: "Synchronise (review and create PRs)"
+            value: sync
+      - text: "Providers"
+        key: standards-providers
+        required: true
+        default: checkly
+        hint: "checkly, axiom, teamcity,kosli, or all"
+
+  - label: ":mag: Preview repository standards"
+    key: standards-preview
+    if: build.branch == "main" && build.pull_request.id == null
+    depends_on: standards-selection
+    secrets:
+      VAULT_APPROLE_ROLE_ID: devops_terraform_services_pipeline_maintenance_read_roleid
+      VAULT_APPROLE_SECRET_ID: devops_terraform_services_pipeline_maintenance_read_secretid
+    command: >
+      pwsh -NoProfile -NonInteractive
+      -File scripts/maintenance/invoke-standards-ci.ps1
+      -Phase Preview
+    timeout_in_minutes: 60

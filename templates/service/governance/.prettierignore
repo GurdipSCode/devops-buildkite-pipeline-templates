@@ -1,0 +1,17 @@
+# HCL is owned by tofu fmt.
+**/*.tf
+**/*.tofu
+**/*.tfvars
+**/*.hcl
+**/*.tfvars.json
+**/.terraform/**
+**/.tofu/**
+**/.runtime/**
+**/reports/**
+**/artifacts/**
+**/*.tfstate*
+**/*.tfplan*
+**/*.plan*
+**/plan.json
+**/.env*
+CHANGELOG.md

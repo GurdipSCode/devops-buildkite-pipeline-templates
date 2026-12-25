@@ -1,0 +1,36 @@
+# Enable Mergify Merge Protections and Merge Queue before using this file.
+# Replace REPLACE_WITH_BUILDKITE_PR_VALIDATION_CHECK with the exact GitHub
+# check name from a PR validation build, never a deployment/apply build.
+
+merge_protections_settings:
+  auto_merge_conditions:
+    - base = main
+    - label = ready-to-merge
+    - "-draft"
+    - "-label = do-not-merge"
+
+merge_protections:
+  - name: OpenTofu validation and review
+    if:
+      - base = main
+    success_conditions:
+      - "-draft"
+      - "#approved-reviews-by >= 1"
+      - "#changes-requested-reviews-by = 0"
+      - "-label = do-not-merge"
+      - check-success = REPLACE_WITH_BUILDKITE_PR_VALIDATION_CHECK
+
+merge_queue:
+  max_parallel_checks: 1
+
+queue_rules:
+  - name: opentofu
+    merge_method: squash
+    batch_size: 1
+    queue_conditions:
+      - base = main
+      - "-draft"
+      - "#approved-reviews-by >= 1"
+      - "#changes-requested-reviews-by = 0"
+      - "-label = do-not-merge"
+      - check-success = REPLACE_WITH_BUILDKITE_PR_VALIDATION_CHECK

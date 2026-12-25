@@ -1,0 +1,10 @@
+# TEMPLATE: uncomment and replace with real owner(s) with repository write access.
+# A comment is not a CODEOWNERS rule. Confirm reviewers can approve PRs.
+#
+# * @YOUR_ORG/YOUR_PLATFORM_TEAM
+# /.buildkite/ @YOUR_ORG/YOUR_PLATFORM_TEAM
+# /.github/CODEOWNERS @YOUR_ORG/YOUR_PLATFORM_TEAM
+# /.mergify.yml @YOUR_ORG/YOUR_PLATFORM_TEAM
+# /backend.tf @YOUR_ORG/YOUR_PLATFORM_TEAM
+# /imports.tf @YOUR_ORG/YOUR_PLATFORM_TEAM
+# /moved.tf @YOUR_ORG/YOUR_PLATFORM_TEAM
