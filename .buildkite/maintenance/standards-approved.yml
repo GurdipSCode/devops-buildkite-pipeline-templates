@@ -1,4 +1,4 @@
-# Uploaded only after a successful eligible sync preview.
+# Uploaded only after a successful eligible sync or reconcile preview.
 agents:
   queue: OpenTofu
 
@@ -12,7 +12,7 @@ steps:
     key: standards-approval
     if: build.branch == "main" && build.pull_request.id == null
     depends_on: standards-preview
-    prompt: "Review standards-preview.json and the listed conflicts/deferred providers. Enter the SHA-256 shown in the preview annotation."
+    prompt: "Review standards-preview.json, explicit Reconcile replacements, and excluded providers. Approval creates PRs only; review the complete GitHub diff before merging. Enter the preview SHA-256."
     fields:
       - text: "Preview SHA-256"
         key: standards-approved-checksum

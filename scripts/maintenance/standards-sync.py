@@ -47,6 +47,7 @@ ALLOWED = {
     "docs/recovery.md": "seed-only", "docs/adr/0000-template.md": "seed-only",
     "README-repository-governance.md": "seed-only",
 }
+RECONCILABLE = frozenset(path for path, mode in ALLOWED.items() if mode in {"managed", "render", "merge"})
 ALTERNATIVES = {
     ".github/CODEOWNERS": ["CODEOWNERS", "docs/CODEOWNERS"],
     ".github/pull_request_template.md": ["pull_request_template.md", "docs/pull_request_template.md"],
@@ -69,6 +70,37 @@ PLACEHOLDER = "REPLACE_WITH_BUILDKITE_PR_VALIDATION_CHECK"
 
 class SyncError(Exception):
     """A safe, operator-facing diagnostic; never include raw external stderr."""
+
+
+class ReconcileRequired(SyncError):
+    """A content conflict which explicit scoped reconciliation may resolve."""
+
+
+def validate_scope(mode: str, paths: object) -> frozenset[str]:
+    if mode not in {"audit", "sync", "reconcile"} or not isinstance(paths, list):
+        raise SyncError("Invalid reconciliation scope.")
+    if any(not isinstance(p, str) or p not in RECONCILABLE for p in paths):
+        raise SyncError("Reconciliation may target only explicitly managed governance paths.")
+    if paths != sorted(set(paths)):
+        raise SyncError("Reconciliation scope must be unique and sorted.")
+    if (mode == "reconcile") != bool(paths):
+        raise SyncError("A reconcile operation requires a nonempty scope; audit/sync cannot replace conflicts.")
+    return frozenset(paths)
+
+
+def select_reconcile_paths(mode: str, value: str) -> frozenset[str]:
+    if mode != "reconcile":
+        if value != "none":
+            raise SyncError("Reconciliation scope is not allowed in audit or sync mode.")
+        return validate_scope(mode, [])
+    if value == "all":
+        paths = sorted(RECONCILABLE)
+    else:
+        parts = [x.strip() for x in value.split(",")]
+        if len(set(parts)) != len(parts):
+            raise SyncError("Duplicate reconciliation path.")
+        paths = sorted(parts)
+    return validate_scope(mode, paths)
 
 
 def digest(data: bytes) -> str:
@@ -289,6 +321,8 @@ def locate_block(data: bytes) -> tuple[int, int] | None:
     position = 0
     for line in data.splitlines(keepends=True):
         plain = line.rstrip(b"\r\n")
+        if (BEGIN in plain or END in plain) and plain not in {BEGIN, END}:
+            raise SyncError("Malformed managed .gitignore marker.")
         if plain == BEGIN:
             starts.append(position)
         if plain == END:
@@ -301,18 +335,18 @@ def locate_block(data: bytes) -> tuple[int, int] | None:
     return starts[0], ends[0]
 
 
-def merge_ignore(existing: bytes | None, template: bytes, previous: str | None) -> tuple[bytes, str]:
+def merge_ignore(existing: bytes | None, template: bytes, previous: str | None, *, reconcile: bool = False) -> tuple[bytes, str]:
     block = desired_block(template)
     tracked = text_digest(block)
     if existing is None:
-        if previous is not None:
-            raise SyncError("Previously managed .gitignore was removed.")
+        if previous is not None and not reconcile:
+            raise ReconcileRequired("Previously managed .gitignore was removed.")
         return block, tracked
     normal(existing)
     region = locate_block(existing)
     if region is None:
-        if previous is not None:
-            raise SyncError("Previously managed .gitignore section was removed.")
+        if previous is not None and not reconcile:
+            raise ReconcileRequired("Previously managed .gitignore section was removed.")
         # Local entries last, including deliberate negations, remain intact.
         if normal(existing).rstrip(b"\n") == normal(template).rstrip(b"\n"):
             return block, tracked
@@ -322,8 +356,8 @@ def merge_ignore(existing: bytes | None, template: bytes, previous: str | None) 
     old_hash = text_digest(old_block)
     if old_hash == tracked:
         return existing, tracked
-    if previous is None or old_hash != previous:
-        raise SyncError("Managed .gitignore section has local changes.")
+    if (previous is None or old_hash != previous) and not reconcile:
+        raise ReconcileRequired("Managed .gitignore section has local changes.")
     return existing[:start] + block + existing[end:], tracked
 
 
@@ -355,7 +389,10 @@ class Planned:
     repo: Path | None = None
 
 
-def plan_repository(snapshot: Snapshot, provider: str, base: str, standards: Standards) -> Planned:
+def plan_repository(snapshot: Snapshot, provider: str, base: str, standards: Standards,
+                    reconcile_paths: frozenset[str] = frozenset()) -> Planned:
+    if not reconcile_paths <= RECONCILABLE:
+        raise SyncError("Invalid reconciliation path.")
     row = {"provider": provider, "repository": f"{OWNER}/{PREFIX}{provider}",
            "base_commit": base, "current_standards_commit": "", "target_commit": standards.commit,
            "status": "", "files": [], "conflicts": [], "deferred": [], "preserved": []}
@@ -364,7 +401,7 @@ def plan_repository(snapshot: Snapshot, provider: str, base: str, standards: Sta
     def conflict(path, reason):
         row["conflicts"].append({"path": path, "reason": str(reason)})
 
-    def add(path, old: Blob | None, content: bytes, action: str):
+    def add(path, old: Blob | None, content: bytes, action: str, reason: str | None = None):
         desired = Blob(old.mode if old else "100644", content)
         if old and old == desired:
             return
@@ -374,6 +411,8 @@ def plan_repository(snapshot: Snapshot, provider: str, base: str, standards: Sta
             "after_sha256": digest(content), "before_mode": old.mode if old else None,
             "after_mode": desired.mode,
         })
+        if reason:
+            row["files"][-1]["reconcile_reason"] = reason
 
     try:
         old_record, pin, prior = load_record(snapshot, provider)
@@ -410,20 +449,36 @@ def plan_repository(snapshot: Snapshot, provider: str, base: str, standards: Sta
             if mode == "render":
                 desired = render_mergify(desired, standards.overrides[provider]["buildkite_validation_checks"])
             if mode == "merge":
-                merged, hashed = merge_ignore(old.data if old else None, desired, previous)
-                add(path, old, merged, "MergeSection")
+                try:
+                    merged, hashed = merge_ignore(old.data if old else None, desired, previous)
+                    add(path, old, merged, "MergeSection")
+                except ReconcileRequired as exc:
+                    if path not in reconcile_paths:
+                        raise
+                    merged, hashed = merge_ignore(old.data if old else None, desired, previous, reconcile=True)
+                    add(path, old, merged, "ReconcileMergeSection", str(exc))
             else:
                 hashed = text_digest(desired)
                 if old is None:
                     if previous is not None:
-                        raise SyncError("Previously managed file was removed.")
-                    add(path, old, desired, "Create")
+                        reason = "Previously managed file was removed."
+                        if path not in reconcile_paths:
+                            raise ReconcileRequired(reason)
+                        add(path, old, desired, "ReconcileRestore", reason)
+                    else:
+                        add(path, old, desired, "Create")
                 elif text_digest(old.data) != hashed:
+                    reason = None
                     if previous is None:
-                        raise SyncError("Existing customised file has not been adopted. Review and reconcile manually.")
-                    if text_digest(old.data) != previous:
-                        raise SyncError("Managed file has local changes. Review and reconcile manually.")
-                    add(path, old, desired, "Update")
+                        reason = "Existing customised file has not been adopted."
+                    elif text_digest(old.data) != previous:
+                        reason = "Managed file has local changes."
+                    if reason:
+                        if path not in reconcile_paths:
+                            raise ReconcileRequired(reason + " Select this path in an approved reconcile operation or review manually.")
+                        add(path, old, desired, "ReconcileReplace", reason)
+                    else:
+                        add(path, old, desired, "Update")
                 # Equality means safe first adoption without rewriting line endings.
             managed[path] = {"mode": mode, "sha256": hashed}
         except SyncError as exc:
@@ -487,7 +542,8 @@ def discover(names: list[str] | None) -> list[str]:
     return sorted(set(names))
 
 
-def inspect(provider: str, work: Path, standards: Standards) -> Planned:
+def inspect(provider: str, work: Path, standards: Standards,
+            reconcile_paths: frozenset[str] = frozenset()) -> Planned:
     if not valid_provider(provider):
         raise SyncError("Invalid provider identifier.")
     repo_name = f"{OWNER}/{PREFIX}{provider}"
@@ -508,7 +564,7 @@ def inspect(provider: str, work: Path, standards: Standards) -> Planned:
     if info["defaultBranchRef"].get("name") != "main":
         return skipped("Skipped", "Default branch is not main; review manually.")
     repo, base = clone(f"https://github.com/{repo_name}.git", work / ("provider-" + provider))
-    plan = plan_repository(git_snapshot(repo, base), provider, base, standards)
+    plan = plan_repository(git_snapshot(repo, base), provider, base, standards, reconcile_paths)
     plan.repo = repo
     return plan
 
@@ -538,12 +594,14 @@ def emit(path: Path, report: dict) -> None:
 
 def preview(args, ident: dict) -> None:
     report = {**ident, "preview_job_id": os.environ["BUILDKITE_JOB_ID"],
-              "mode": args.mode, "preview_failed": False, "diagnostic": "", "rows": []}
+              "mode": args.mode, "reconcile_paths": [], "preview_failed": False, "diagnostic": "", "rows": []}
     try:
+        scope = select_reconcile_paths(args.mode, args.reconcile_paths)
+        report["reconcile_paths"] = sorted(scope)
         standards = load_reviewed_standards(args.work, args.commit)
         for provider in discover(select_providers(args.providers)):
             try:
-                report["rows"].append(inspect(provider, args.work, standards).row)
+                report["rows"].append(inspect(provider, args.work, standards, scope).row)
             except SyncError as exc:
                 report["rows"].append(error_row(provider, args.commit, str(exc)))
                 report["preview_failed"] = True
@@ -599,7 +657,9 @@ def publish(plan: Planned) -> tuple[str, str]:
     # recognise an existing PR without replacing an unrelated branch.
     branch = f"platform/standards-{base[:12]}-{tree[:12]}"
     ref = "refs/heads/" + branch
-    title = "chore(platform): synchronise repository standards"
+    reconciled = [f["path"] for f in row["files"] if f["action"].startswith("Reconcile")]
+    title = ("chore(platform): reconcile repository standards" if reconciled
+             else "chore(platform): synchronise repository standards")
     repo_name = row["repository"]
     remote = git(repo, ["ls-remote", "--refs", "origin", ref], "Check rollout branch")
     if remote.strip():
@@ -624,7 +684,9 @@ def publish(plan: Planned) -> tuple[str, str]:
         verify_main(repo, base)
         # Empty expected ref is a create-only lease; never overwrite any branch.
         git(repo, ["push", f"--force-with-lease={ref}:", "origin", f"{commit}:{ref}"], "Create rollout branch")
-        body = ("Update centrally owned repository standards only.\n\n"
+        reconcile_note = ("Explicitly approved conflict replacements: " + ", ".join(reconciled) + ".\n\n"
+                          if reconciled else "")
+        body = ("Update centrally owned repository standards only.\n\n" + reconcile_note +
                 f"Approved standards source: {row['target_commit']}\n"
                 f"Approved base: {base}\n\n"
                 "Review the full diff and Buildkite PR validation. No infrastructure deployment, "
@@ -640,16 +702,17 @@ def publish(plan: Planned) -> tuple[str, str]:
     return status, url
 
 
-def approved_rows(path: Path, checksum: str, preview_job_id: str, ident: dict) -> list[dict]:
+def approved_rows(path: Path, checksum: str, preview_job_id: str, ident: dict) -> tuple[list[dict], frozenset[str], str]:
     raw = path.read_bytes()
     if not HASH.fullmatch(checksum) or digest(raw) != checksum:
         raise SyncError("The approved preview checksum does not match.")
     report = read_json(raw)
     if (not isinstance(report, dict) or any(report.get(k) != v for k, v in ident.items())
             or report.get("preview_job_id") != preview_job_id or not UUID.fullmatch(preview_job_id)
-            or report.get("mode") != "sync" or report.get("preview_failed") is not False
+            or report.get("mode") not in {"sync", "reconcile"} or report.get("preview_failed") is not False
             or not isinstance(report.get("rows"), list)):
         raise SyncError("Approval does not match this successful preview and build.")
+    scope = validate_scope(report["mode"], report.get("reconcile_paths"))
     names = set()
     eligible = []
     for row in report["rows"]:
@@ -662,22 +725,32 @@ def approved_rows(path: Path, checksum: str, preview_job_id: str, ident: dict) -
         if row.get("status") == "WouldCreatePR":
             if not isinstance(row.get("base_commit"), str) or not COMMIT.fullmatch(row["base_commit"]):
                 raise SyncError("Invalid approved base commit.")
+            if not isinstance(row.get("files"), list):
+                raise SyncError("Invalid approved file list.")
+            for change in row["files"]:
+                if (not isinstance(change, dict) or not isinstance(change.get("action"), str)
+                        or not isinstance(change.get("path"), str)):
+                    raise SyncError("Invalid approved file change.")
+                if change["action"].startswith("Reconcile") and change["path"] not in scope:
+                    raise SyncError("Conflict replacement is outside the approved reconciliation scope.")
             eligible.append(row)
     if not eligible:
         raise SyncError("No eligible approved provider.")
-    return eligible
+    return eligible, scope, report["mode"]
 
 
 def apply(args, ident: dict) -> None:
     report = {**ident, "apply_job_id": os.environ["BUILDKITE_JOB_ID"], "failed": False,
               "diagnostic": "", "rows": []}
     try:
-        expected = approved_rows(args.approved, args.checksum, args.preview_job_id, ident)
+        expected, scope, mode = approved_rows(args.approved, args.checksum, args.preview_job_id, ident)
+        report["mode"] = mode
+        report["reconcile_paths"] = sorted(scope)
         standards = load_reviewed_standards(args.work, args.commit)
         plans = []
         # Validate every approved repository and exact content digest before writing any.
         for row in expected:
-            plan = inspect(row["provider"], args.work, standards)
+            plan = inspect(row["provider"], args.work, standards, scope)
             if plan.row != row:
                 raise SyncError("Provider state, planned file hashes or readiness changed after approval. Start a new build.")
             plans.append(plan)
@@ -717,8 +790,9 @@ def main() -> int:
     parser.add_argument("--output", required=True, type=Path)
     subs = parser.add_subparsers(dest="phase", required=True)
     p = subs.add_parser("preview")
-    p.add_argument("--mode", choices=["audit", "sync"], required=True)
+    p.add_argument("--mode", choices=["audit", "sync", "reconcile"], required=True)
     p.add_argument("--providers", required=True)
+    p.add_argument("--reconcile-paths", default="none")
     a = subs.add_parser("apply")
     a.add_argument("--approved", type=Path, required=True)
     a.add_argument("--checksum", required=True)

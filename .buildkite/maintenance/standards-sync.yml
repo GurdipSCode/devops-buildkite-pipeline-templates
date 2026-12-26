@@ -20,11 +20,18 @@ steps:
             value: audit
           - label: "Synchronise (review and create PRs)"
             value: sync
+          - label: "Reconcile (replace conflicting managed files via reviewed PRs)"
+            value: reconcile
       - text: "Providers"
         key: standards-providers
         required: true
         default: checkly
         hint: "checkly, axiom, teamcity,kosli, or all"
+      - text: "Reconcile scope (Reconcile only)"
+        key: standards-reconcile-paths
+        required: true
+        default: all
+        hint: "all = all allowlisted managed files; or comma-separated paths such as .coderabbit.yaml,cliff.toml. Ignored in Audit and Synchronise."
 
   - label: ":mag: Preview repository standards"
     key: standards-preview

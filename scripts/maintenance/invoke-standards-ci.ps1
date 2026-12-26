@@ -57,11 +57,12 @@ try {
     $null = New-Item -ItemType Directory -Path $reportDir -Force
     if ($Phase -eq 'Preview') {
         $mode = Get-CiMetadata -Key 'standards-mode'
-        if ($mode -cnotin @('audit','sync')) { throw 'Invalid standards mode.' }
+        if ($mode -cnotin @('audit','sync','reconcile')) { throw 'Invalid standards mode.' }
         $selection = Get-CiProviderSelection -Value (Get-CiMetadata -Key 'standards-providers')
         $providers = if ($selection.All) { 'all' } else { $selection.Names -join ',' }
+        $scope = if ($mode -ceq 'reconcile') { Get-CiMetadata -Key 'standards-reconcile-paths' } else { 'none' }
         $report = "$reportDir/standards-preview.json"
-        $argsList = @('--commit',$commit,'--work',$work,'--output',$report,'preview','--mode',$mode,'--providers',$providers)
+        $argsList = @('--commit',$commit,'--work',$work,'--output',$report,'preview','--mode',$mode,'--providers',$providers,'--reconcile-paths',$scope)
         $access = 'read'
     }
     else {
@@ -75,7 +76,7 @@ try {
         $approvedPath = Join-Path $downloadDir $relativePreview
         Assert-CiChecksum -Path $approvedPath -Expected $approvedChecksum
         $approved = Get-Content -LiteralPath $approvedPath -Raw | ConvertFrom-Json -AsHashtable
-        if ($approved.mode -cne 'sync' -or $approved.preview_failed -ne $false -or
+        if ($approved.mode -cnotin @('sync','reconcile') -or $approved.preview_failed -ne $false -or
             $approved.pipeline_slug -cne $slug -or $approved.build_id -cne $env:BUILDKITE_BUILD_ID -or
             $approved.template_commit -cne $commit -or $approved.preview_job_id -cne $previewJob) {
             throw 'The approved preview belongs to a different or unsuccessful build.'
@@ -103,6 +104,10 @@ try {
     $annotation = [System.Collections.Generic.List[string]]::new()
     $annotation.Add("## Repository standards $Phase")
     $annotation.Add('')
+    if ($result.Contains('mode')) { $annotation.Add("Operation: **$($result.mode)**") }
+    if ($result.Contains('reconcile_paths') -and @($result.reconcile_paths).Count -gt 0) {
+        $annotation.Add("Reconciliation scope: $($result.reconcile_paths -join ', ')")
+    }
     if ($result.diagnostic) { $annotation.Add([string]$result.diagnostic) }
     foreach ($row in $rows) {
         $annotation.Add("- **$($row.provider)** : $($row.status)")
@@ -110,6 +115,10 @@ try {
         if ($row.Contains('files')) {
             foreach ($change in @($row.files)) {
                 $annotation.Add("  - $($change.action): $($change.path)")
+                if ($change.Contains('reconcile_reason')) {
+                    $annotation.Add("    - Replaces conflicting managed content: $($change.reconcile_reason)")
+                    Write-Host "  $($change.action): $($change.path)"
+                }
             }
             foreach ($item in (@($row.conflicts) + @($row.deferred))) {
                 $annotation.Add("  - $($item.path): $($item.reason)")
@@ -135,11 +144,11 @@ try {
         $failed = $result.failed -or $rows.Count -ne $eligibleCount -or
             @($rows | Where-Object { $_.status -cnotin @('CreatedPR','ExistingPR') }).Count -gt 0
     }
-    $style = if ($failed) { 'error' } elseif ($Phase -eq 'Preview' -and
-        @($rows | Where-Object { $_.status -cin @('Conflict','Deferred','EmptyRepository') -or @($_.deferred).Count -gt 0 }).Count -gt 0) { 'warning' } else { 'info' }
+    $style = if ($failed) { 'error' } elseif ($Phase -eq 'Preview' -and ($mode -ceq 'reconcile' -or
+        @($rows | Where-Object { $_.status -cin @('Conflict','Deferred','EmptyRepository') -or @($_.deferred).Count -gt 0 }).Count -gt 0)) { 'warning' } else { 'info' }
     $null = Invoke-CiBuildkite -Arguments @('annotate','--context',"standards-$Phase",'--style',$style) -InputText ($annotation -join [Environment]::NewLine)
     if ($failed) { throw 'Standards operation reported errors. Review the artifact before retrying.' }
-    if ($Phase -eq 'Preview' -and $mode -ceq 'sync' -and $eligible.Count -gt 0) {
+    if ($Phase -eq 'Preview' -and $mode -cin @('sync','reconcile') -and $eligible.Count -gt 0) {
         $null = Invoke-CiBuildkite -Arguments @('meta-data','set','standards-preview-job',$env:BUILDKITE_JOB_ID)
         $null = Invoke-CiBuildkite -Arguments @('pipeline','upload','.buildkite/maintenance/standards-approved.yml')
     }
