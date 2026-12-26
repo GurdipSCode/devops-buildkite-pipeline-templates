@@ -55,23 +55,36 @@ try {
     Push-Location $root
     $locationPushed = $true
     $null = New-Item -ItemType Directory -Path $reportDir -Force
+    Write-Host "[INFO] Standards phase: $Phase"
     if ($Phase -eq 'Preview') {
+        Write-Host '[INFO] Reading Buildkite rollout inputs.'
         $mode = Get-CiMetadata -Key 'standards-mode'
         if ($mode -cnotin @('audit','sync','reconcile')) { throw 'Invalid standards mode.' }
         $selection = Get-CiProviderSelection -Value (Get-CiMetadata -Key 'standards-providers')
         $providers = if ($selection.All) { 'all' } else { $selection.Names -join ',' }
-        $scope = if ($mode -ceq 'reconcile') { Get-CiMetadata -Key 'standards-reconcile-paths' } else { 'none' }
+        $scope = if ($mode -ceq 'reconcile') {
+            try {
+                Get-CiMetadata -Key 'standards-reconcile-paths'
+            }
+            catch {
+                throw "Reconcile requires the submitted standards-reconcile-paths field. Do not default to all. Start a NEW main build, select Reconcile, enter the scope, and unblock the selection step. $($_.Exception.Message)"
+            }
+        }
+        else { 'none' }
+        Write-Host "[OK] Validated required rollout metadata for mode: $mode"
         $report = "$reportDir/standards-preview.json"
         $argsList = @('--commit',$commit,'--work',$work,'--output',$report,'preview','--mode',$mode,'--providers',$providers,'--reconcile-paths',$scope)
         $access = 'read'
     }
     else {
+        Write-Host '[INFO] Reading approved preview identity and checksum.'
         $previewJob = Get-CiMetadata -Key 'standards-preview-job'
         if ($previewJob -cnotmatch '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$') { throw 'Invalid preview job ID.' }
         $approvedChecksum = (Get-CiMetadata -Key 'standards-approved-checksum').ToLowerInvariant()
         $downloadDir = Join-Path $work 'approved'
         $null = New-Item -ItemType Directory -Path $downloadDir
         $relativePreview = "reports/standards/$previewJob/standards-preview.json"
+        Write-Host '[INFO] Downloading the exact approved preview artifact.'
         $null = Invoke-CiBuildkite -Arguments @('artifact','download',$relativePreview,$downloadDir,'--step',$previewJob,'--build',$env:BUILDKITE_BUILD_ID)
         $approvedPath = Join-Path $downloadDir $relativePreview
         Assert-CiChecksum -Path $approvedPath -Expected $approvedChecksum
@@ -88,6 +101,7 @@ try {
         $access = 'write'
     }
 
+    Write-Host '[INFO] Required Buildkite metadata and artifact checks completed.'
     Set-CiGitHubCredential -Access $access -WorkDirectory $work -RoleId $roleId -SecretId $secretId
     $roleId = $null
     $secretId = $null

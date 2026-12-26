@@ -44,20 +44,50 @@ function Get-CiEnvironmentSelection {
 }
 
 function Invoke-CiBuildkite {
+    [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string[]]$Arguments,
         [string]$InputText
     )
+
     $command = @(Get-Command buildkite-agent -CommandType Application -ErrorAction Stop)[0]
+
+    # Log the command family, subcommand and safe metadata key only.
+    # Never include command values, metadata contents, input text or native
+    # stderr, which could contain sensitive agent/environment details.
+    $operation = if ($Arguments[0] -cin @('meta-data','artifact','pipeline','annotate')) {
+        $Arguments[0]
+    }
+    else {
+        'agent'
+    }
+    if ($operation -cin @('meta-data','artifact','pipeline') -and $Arguments.Count -ge 2 -and
+        $Arguments[1] -cin @('get','set','exists','download','upload','search')) {
+        $operation += " $($Arguments[1])"
+    }
+    if ($Arguments[0] -ceq 'meta-data' -and $Arguments.Count -ge 3 -and
+        $Arguments[2] -cmatch '^[a-zA-Z0-9_-]{1,100}$') {
+        $operation += " $($Arguments[2])"
+    }
+
     $lines = if ($PSBoundParameters.ContainsKey('InputText')) {
         @($InputText | & $command.Source @Arguments 2>$null)
     }
     else {
         @(& $command.Source @Arguments 2>$null)
     }
-    if ($LASTEXITCODE -ne 0) {
-        throw 'Buildkite agent operation failed. Review agent access and the build configuration.'
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -ne 0) {
+        $hint = switch -Regex ($operation) {
+            '^meta-data get ' { 'Check that the required input was submitted in this build. Start a new build from main after updating the YAML.'; break }
+            '^artifact download' { 'Check the preview job, artifact and build identity.'; break }
+            '^artifact upload' { 'Check the report path and agent artifact access.'; break }
+            '^pipeline upload' { 'Check the uploaded YAML, queue and permissions.'; break }
+            default { 'Review agent access and the build configuration.' }
+        }
+        throw "Buildkite operation failed: $operation (Exit code: $exitCode). $hint"
     }
+
     foreach ($line in $lines) { [string]$line }
 }
 
