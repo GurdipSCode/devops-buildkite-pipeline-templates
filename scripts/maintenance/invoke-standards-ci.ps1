@@ -26,7 +26,12 @@ if (-not (Test-Path -LiteralPath $helper -PathType Leaf)) {
     throw 'Missing existing maintenance helper: scripts/maintenance/ci-common.ps1'
 }
 . $helper
-foreach ($name in @('Get-CiMetadata','Invoke-CiBuildkite','Get-CiChecksum','Assert-CiChecksum','Set-CiGitHubCredential','Get-CiProviderSelection')) {
+$artifactHelper = Join-Path $PSScriptRoot 'standards-artifacts.ps1'
+if (-not (Test-Path -LiteralPath $artifactHelper -PathType Leaf)) {
+    throw 'Missing maintenance dependency: scripts/maintenance/standards-artifacts.ps1'
+}
+. $artifactHelper
+foreach ($name in @('Get-CiMetadata','Invoke-CiBuildkite','Get-CiChecksum','Assert-CiChecksum','Set-CiGitHubCredential','Get-CiProviderSelection','Get-StandardsArtifactName','Publish-StandardsReport','Receive-StandardsPreview')) {
     if (-not (Get-Command $name -CommandType Function -ErrorAction SilentlyContinue)) {
         throw "Missing maintenance dependency: $name"
     }
@@ -47,7 +52,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Python 3.10 or later is required.' }
 $roleId = [string]$env:VAULT_APPROLE_ROLE_ID
 $secretId = [string]$env:VAULT_APPROLE_SECRET_ID
 $work = Join-Path ([IO.Path]::GetTempPath()) ("standards-" + [guid]::NewGuid().ToString('N'))
-$reportDir = "reports/standards/$($env:BUILDKITE_JOB_ID)"
+$reportDir = Join-Path $work 'reports'
+# Do not pass Vault credentials into Buildkite artifact subprocesses.
+Remove-Item Env:VAULT_APPROLE_ROLE_ID,Env:VAULT_APPROLE_SECRET_ID,Env:VAULT_TOKEN -ErrorAction SilentlyContinue
 $engine = Join-Path $PSScriptRoot 'standards-sync.py'
 $locationPushed = $false
 try {
@@ -72,7 +79,7 @@ try {
         }
         else { 'none' }
         Write-Host "[OK] Validated required rollout metadata for mode: $mode"
-        $report = "$reportDir/standards-preview.json"
+        $report = Join-Path $reportDir (Get-StandardsArtifactName -Phase Preview -JobId $env:BUILDKITE_JOB_ID)
         $argsList = @('--commit',$commit,'--work',$work,'--output',$report,'preview','--mode',$mode,'--providers',$providers,'--reconcile-paths',$scope)
         $access = 'read'
     }
@@ -82,11 +89,11 @@ try {
         if ($previewJob -cnotmatch '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$') { throw 'Invalid preview job ID.' }
         $approvedChecksum = (Get-CiMetadata -Key 'standards-approved-checksum').ToLowerInvariant()
         $downloadDir = Join-Path $work 'approved'
-        $null = New-Item -ItemType Directory -Path $downloadDir
-        $relativePreview = "reports/standards/$previewJob/standards-preview.json"
+        if ($approvedChecksum -cnotmatch '^[0-9a-f]{64}$') { throw 'Invalid approved SHA-256.' }
         Write-Host '[INFO] Downloading the exact approved preview artifact.'
-        $null = Invoke-CiBuildkite -Arguments @('artifact','download',$relativePreview,$downloadDir,'--step',$previewJob,'--build',$env:BUILDKITE_BUILD_ID)
-        $approvedPath = Join-Path $downloadDir $relativePreview
+        $approvedPath = Receive-StandardsPreview -Agent $executables['buildkite-agent'] `
+            -BuildId $env:BUILDKITE_BUILD_ID -PreviewJobId $previewJob `
+            -Destination $downloadDir -WorkDirectory $work
         Assert-CiChecksum -Path $approvedPath -Expected $approvedChecksum
         $approved = Get-Content -LiteralPath $approvedPath -Raw | ConvertFrom-Json -AsHashtable
         if ($approved.mode -cnotin @('sync','reconcile') -or $approved.preview_failed -ne $false -or
@@ -96,7 +103,7 @@ try {
         }
         $eligibleCount = @($approved.rows | Where-Object { $_.status -ceq 'WouldCreatePR' }).Count
         if ($eligibleCount -eq 0) { throw 'No eligible approved changes.' }
-        $report = "$reportDir/standards-apply.json"
+        $report = Join-Path $reportDir (Get-StandardsArtifactName -Phase Apply -JobId $env:BUILDKITE_JOB_ID)
         $argsList = @('--commit',$commit,'--work',$work,'--output',$report,'apply','--approved',$approvedPath,'--checksum',$approvedChecksum,'--preview-job-id',$previewJob)
         $access = 'write'
     }
@@ -112,7 +119,8 @@ try {
         throw 'Standards engine failed before generating a report.'
     }
 
-    $null = Invoke-CiBuildkite -Arguments @('artifact','upload',$report)
+    Publish-StandardsReport -Agent $executables['buildkite-agent'] -Path $report `
+        -BuildId $env:BUILDKITE_BUILD_ID -JobId $env:BUILDKITE_JOB_ID -WorkDirectory $work
     $result = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json -AsHashtable
     $rows = @($result.rows)
     $annotation = [System.Collections.Generic.List[string]]::new()
@@ -146,7 +154,7 @@ try {
         }
     }
     $annotation.Add('')
-    $annotation.Add("Artifact: $report")
+    $annotation.Add("Artifact: $([IO.Path]::GetFileName($report))")
 
     if ($Phase -eq 'Preview') {
         $hash = Get-CiChecksum -Path $report
@@ -163,6 +171,12 @@ try {
     $null = Invoke-CiBuildkite -Arguments @('annotate','--context',"standards-$Phase",'--style',$style) -InputText ($annotation -join [Environment]::NewLine)
     if ($failed) { throw 'Standards operation reported errors. Review the artifact before retrying.' }
     if ($Phase -eq 'Preview' -and $mode -cin @('sync','reconcile') -and $eligible.Count -gt 0) {
+        # Exercise the complete download and checksum handoff BEFORE approval.
+        $verificationPath = Receive-StandardsPreview -Agent $executables['buildkite-agent'] `
+            -BuildId $env:BUILDKITE_BUILD_ID -PreviewJobId $env:BUILDKITE_JOB_ID `
+            -Destination (Join-Path $work 'verified-preview') -WorkDirectory $work
+        Assert-CiChecksum -Path $verificationPath -Expected $hash
+        Write-Host '[OK] Preview artifact round-trip SHA-256 verified.'
         $null = Invoke-CiBuildkite -Arguments @('meta-data','set','standards-preview-job',$env:BUILDKITE_JOB_ID)
         $null = Invoke-CiBuildkite -Arguments @('pipeline','upload','.buildkite/maintenance/standards-approved.yml')
     }
