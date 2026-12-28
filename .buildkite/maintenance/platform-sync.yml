@@ -1,0 +1,55 @@
+agents:
+  queue: OpenTofu
+
+env:
+  VAULT_ADDR: "http://vaultdev.gssira.com:8200"
+  VAULT_NAMESPACE: "DevOps"
+  MAINTENANCE_ALLOW_HTTP_LAB: "true"
+
+steps:
+  - block: ":clipboard: Configure OpenTofu fleet sync"
+    key: platform-selection
+    if: build.branch == "main" && build.pull_request.id == null
+    fields:
+      - select: "Operation"
+        key: platform-operation
+        required: true
+        default: audit
+        options:
+          - label: "Audit only"
+            value: audit
+          - label: "Sync pipelines and repository standards"
+            value: sync
+          - label: "Sync pipelines and reconcile governance conflicts"
+            value: reconcile
+      - text: "Providers"
+        key: platform-providers
+        required: true
+        default: checkly
+        hint: "Provider identifier, comma-separated list, or all (up to 100 matching repositories visible to the read credential)."
+      - select: "Environment readiness"
+        key: platform-environment
+        required: true
+        default: prd
+        options:
+          - label: Production
+            value: prd
+          - label: Development
+            value: dev
+          - label: Both
+            value: both
+      - text: "Reconcile governance paths (Reconcile only)"
+        key: platform-reconcile-paths
+        required: true
+        default: all
+        hint: "all or comma-separated allowlisted managed paths. Ignored in Audit/Sync. Review explicit replacements in the standards preview."
+
+  - label: ":mag: Audit or preview provider pipelines"
+    key: platform-start
+    if: build.branch == "main" && build.pull_request.id == null
+    depends_on: platform-selection
+    secrets:
+      VAULT_APPROLE_ROLE_ID: devops_terraform_services_pipeline_maintenance_read_roleid
+      VAULT_APPROLE_SECRET_ID: devops_terraform_services_pipeline_maintenance_read_secretid
+    command: pwsh -NoProfile -NonInteractive -File scripts/maintenance/invoke-platform-sync.ps1 -Phase Start
+    timeout_in_minutes: 60
