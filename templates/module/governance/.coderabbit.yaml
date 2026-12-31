@@ -1,0 +1,29 @@
+language: en-GB
+reviews:
+  profile: assertive
+  request_changes_workflow: true
+  auto_review:
+    enabled: true
+    drafts: false
+  path_instructions:
+    - path: "**/*.{tf,tofu}"
+      instructions: |
+        Review reusable module interfaces, input validation, typed variables,
+        sensitive outputs, resource address stability, provider version
+        constraints, least privilege, secure defaults and backwards compatibility.
+        Flag hardcoded credentials, provider authentication or backend configuration.
+        Consumers should configure providers and state in their root modules.
+    - path: "**/*.{tftest,tofutest}.hcl"
+      instructions: |
+        Prefer isolated mocked providers and meaningful assertions. Do not
+        introduce tests that create live infrastructure in ordinary PR CI.
+    - path: ".buildkite/**"
+      instructions: |
+        Require deterministic validation and scanning. Module CI must not
+        retrieve deployment credentials, access live state, plan or apply.
+    - path: "examples/**"
+      instructions: |
+        Examples must demonstrate the intended public interface without real
+        credentials, private endpoints or destructive operations.
+chat:
+  auto_reply: true

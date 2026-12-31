@@ -22,6 +22,8 @@ param(
 
     [string]$Owner = 'GurdipSCode',
 
+    [ValidateSet('service','module')][string]$RepositoryType = 'service',
+
     [ValidateSet('dev', 'prd')]
     [string[]]$Environment = @('dev', 'prd'),
 

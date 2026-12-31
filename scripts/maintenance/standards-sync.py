@@ -20,6 +20,14 @@ from typing import Callable
 
 OWNER = "GurdipSCode"
 PREFIX = "devops-terraform-services-"
+MODULE_PREFIX = "devops-terraform-modules-"
+
+def repository_prefix(repository_type: str) -> str:
+    if repository_type == "service":
+        return PREFIX
+    if repository_type == "module":
+        return MODULE_PREFIX
+    raise SyncError("Invalid repository type.")
 CENTRAL = f"{OWNER}/devops-buildkite-pipeline-templates"
 CENTRAL_URL = f"https://github.com/{CENTRAL}.git"
 SLUG = "devops-platform-opentofu-standards-sync"
@@ -27,6 +35,11 @@ MANIFEST = ".platform/standards.json"
 TEMPLATE_DIR = "templates/service/governance"
 CONFIG = "config/repository-standards.json"
 OVERRIDES = "config/repository-standards-overrides.json"
+MODULE_OVERRIDES = "config/repository-standards-module-overrides.json"
+MODULE_TEMPLATE_DIR = "templates/module/governance"
+MODULE_SPECIFIC = {".coderabbit.yaml", ".github/pull_request_template.md",
+                   "README-repository-governance.md", "docs/architecture.md",
+                   "docs/operations.md", "docs/recovery.md"}
 MAX_BLOB = 1024 * 1024
 PROVIDER = re.compile(r"[a-z][a-z0-9-]{0,62}\Z")
 COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
@@ -251,9 +264,11 @@ class Standards:
     commit: str
     files: dict[str, bytes]
     overrides: dict[str, dict]
+    repository_type: str = "service"
 
 
-def load_standards(snapshot: Snapshot, commit: str) -> Standards:
+def load_standards(snapshot: Snapshot, commit: str, repository_type: str = "service") -> Standards:
+    repository_prefix(repository_type)
     spec = read_json(required(snapshot, CONFIG))
     if not isinstance(spec, dict) or spec.get("schema_version") != 1 or not isinstance(spec.get("files"), list):
         raise SyncError("Invalid central standards manifest.")
@@ -267,7 +282,7 @@ def load_standards(snapshot: Snapshot, commit: str) -> Standards:
         modes[path] = mode
     if modes != ALLOWED:
         raise SyncError("Central inventory differs from the engine allowlist.")
-    config = read_json(required(snapshot, OVERRIDES))
+    config = read_json(required(snapshot, MODULE_OVERRIDES if repository_type == "module" else OVERRIDES))
     if not isinstance(config, dict) or config.get("schema_version") != 1 or not isinstance(config.get("providers"), dict):
         raise SyncError("Invalid standards overrides.")
     overrides = config["providers"]
@@ -275,11 +290,13 @@ def load_standards(snapshot: Snapshot, commit: str) -> Standards:
         if not valid_provider(name) or not isinstance(settings, dict) or set(settings) != {"buildkite_validation_checks"}:
             raise SyncError("Unknown provider override configuration.")
         check_names(settings["buildkite_validation_checks"])
-    files = {p: normal(required(snapshot, f"{TEMPLATE_DIR}/{p}")) for p in modes}
+    files = {p: normal(required(snapshot,
+            f"{MODULE_TEMPLATE_DIR if repository_type == 'module' and p in MODULE_SPECIFIC else TEMPLATE_DIR}/{p}"))
+             for p in modes}
     if files[".mergify.yml"].count(PLACEHOLDER.encode()) != 3:
         # One explanatory comment, two actual check conditions.
         raise SyncError("Unexpected Mergify template placeholder count.")
-    return Standards(commit, files, overrides)
+    return Standards(commit, files, overrides, repository_type)
 
 
 def render_mergify(template: bytes, checks: list[str]) -> bytes:
@@ -361,12 +378,13 @@ def merge_ignore(existing: bytes | None, template: bytes, previous: str | None, 
     return existing[:start] + block + existing[end:], tracked
 
 
-def load_record(snapshot: Snapshot, provider: str) -> tuple[Blob | None, str, dict]:
+def load_record(snapshot: Snapshot, provider: str, repository_type: str = "service") -> tuple[Blob | None, str, dict]:
     old = snapshot.get(MANIFEST)
     if old is None:
         return None, "", {}
     record = read_json(old.data)
     if (not isinstance(record, dict) or record.get("schema_version") != 1
+            or record.get("repository_type", "service") != repository_type
             or record.get("provider") != provider or record.get("standards_repository") != CENTRAL
             or not isinstance(record.get("standards_commit"), str)
             or not COMMIT.fullmatch(record["standards_commit"])
@@ -391,9 +409,10 @@ class Planned:
 
 def plan_repository(snapshot: Snapshot, provider: str, base: str, standards: Standards,
                     reconcile_paths: frozenset[str] = frozenset()) -> Planned:
+    repository_type = standards.repository_type
     if not reconcile_paths <= RECONCILABLE:
         raise SyncError("Invalid reconciliation path.")
-    row = {"provider": provider, "repository": f"{OWNER}/{PREFIX}{provider}",
+    row = {"provider": provider, "repository": f"{OWNER}/{repository_prefix(repository_type)}{provider}",
            "base_commit": base, "current_standards_commit": "", "target_commit": standards.commit,
            "status": "", "files": [], "conflicts": [], "deferred": [], "preserved": []}
     changes: dict[str, Blob] = {}
@@ -415,7 +434,7 @@ def plan_repository(snapshot: Snapshot, provider: str, base: str, standards: Sta
             row["files"][-1]["reconcile_reason"] = reason
 
     try:
-        old_record, pin, prior = load_record(snapshot, provider)
+        old_record, pin, prior = load_record(snapshot, provider, repository_type)
     except SyncError as exc:
         conflict(MANIFEST, exc)
         row["status"] = "Conflict"
@@ -492,6 +511,8 @@ def plan_repository(snapshot: Snapshot, provider: str, base: str, standards: Sta
     if changes or managed != prior or old_record is None:
         record = {"schema_version": 1, "provider": provider, "standards_repository": CENTRAL,
                   "standards_commit": standards.commit, "managed_files": managed}
+        if repository_type == "module":
+            record["repository_type"] = "module"
         add(MANIFEST, old_record, json_bytes(record), "RecordStandards")
     row["files"].sort(key=lambda x: x["path"])
     row["status"] = "WouldCreatePR" if changes else ("Deferred" if row["deferred"] else "Current")
@@ -507,11 +528,11 @@ def clone(url: str, into: Path) -> tuple[Path, str]:
     return into, base
 
 
-def load_reviewed_standards(work: Path, commit: str) -> Standards:
+def load_reviewed_standards(work: Path, commit: str, repository_type: str = "service") -> Standards:
     repo, _ = clone(CENTRAL_URL, work / "central")
     git(repo, ["merge-base", "--is-ancestor", commit, "refs/remotes/origin/main"],
         "Verify reviewed standards commit is on main")
-    return load_standards(git_snapshot(repo, commit), commit)
+    return load_standards(git_snapshot(repo, commit), commit, repository_type)
 
 
 def select_providers(value: str) -> list[str] | None:
@@ -523,7 +544,8 @@ def select_providers(value: str) -> list[str] | None:
     return sorted(set(parts))
 
 
-def discover(names: list[str] | None) -> list[str]:
+def discover(names: list[str] | None, repository_type: str = "service") -> list[str]:
+    prefix = repository_prefix(repository_type)
     if names is not None:
         return names
     rows = gh_json(["repo", "list", OWNER, "--limit", "1000", "--json", "name,nameWithOwner"],
@@ -535,8 +557,8 @@ def discover(names: list[str] | None) -> list[str]:
         name = row.get("name", "")
         if row.get("nameWithOwner", "").casefold() != f"{OWNER}/{name}".casefold():
             raise SyncError("Repository ownership mismatch.")
-        if name.startswith(PREFIX) and valid_provider(name[len(PREFIX):]):
-            names.append(name[len(PREFIX):])
+        if name.startswith(prefix) and valid_provider(name[len(prefix):]):
+            names.append(name[len(prefix):])
     if not names:
         raise SyncError("No matching accessible provider repositories.")
     return sorted(set(names))
@@ -546,7 +568,8 @@ def inspect(provider: str, work: Path, standards: Standards,
             reconcile_paths: frozenset[str] = frozenset()) -> Planned:
     if not valid_provider(provider):
         raise SyncError("Invalid provider identifier.")
-    repo_name = f"{OWNER}/{PREFIX}{provider}"
+    repository_type = standards.repository_type
+    repo_name = f"{OWNER}/{repository_prefix(repository_type)}{provider}"
     info = gh_json(["repo", "view", repo_name, "--json", "nameWithOwner,defaultBranchRef,isArchived,isFork"],
                    "Inspect provider repository")
     if (not isinstance(info, dict) or str(info.get("nameWithOwner", "")).casefold() != repo_name.casefold()
@@ -569,8 +592,8 @@ def inspect(provider: str, work: Path, standards: Standards,
     return plan
 
 
-def error_row(provider: str, commit: str, reason: str) -> dict:
-    return {"provider": provider, "repository": f"{OWNER}/{PREFIX}{provider}",
+def error_row(provider: str, commit: str, reason: str, repository_type: str = "service") -> dict:
+    return {"provider": provider, "repository": f"{OWNER}/{repository_prefix(repository_type)}{provider}",
             "base_commit": "", "current_standards_commit": "", "target_commit": commit,
             "status": "Failed", "files": [], "conflicts": [], "deferred": [],
             "preserved": [], "message": reason}
@@ -593,20 +616,21 @@ def emit(path: Path, report: dict) -> None:
 
 
 def preview(args, ident: dict) -> None:
-    report = {**ident, "preview_job_id": os.environ["BUILDKITE_JOB_ID"],
+    repository_type = getattr(args, "repository_type", "service")
+    report = {**ident, "repository_type": repository_type, "preview_job_id": os.environ["BUILDKITE_JOB_ID"],
               "mode": args.mode, "reconcile_paths": [], "preview_failed": False, "diagnostic": "", "rows": []}
     try:
         scope = select_reconcile_paths(args.mode, args.reconcile_paths)
         report["reconcile_paths"] = sorted(scope)
-        standards = load_reviewed_standards(args.work, args.commit)
-        for provider in discover(select_providers(args.providers)):
+        standards = load_reviewed_standards(args.work, args.commit, repository_type)
+        for provider in discover(select_providers(args.providers), repository_type):
             try:
                 report["rows"].append(inspect(provider, args.work, standards, scope).row)
             except SyncError as exc:
-                report["rows"].append(error_row(provider, args.commit, str(exc)))
+                report["rows"].append(error_row(provider, args.commit, str(exc), repository_type))
                 report["preview_failed"] = True
             except Exception:
-                report["rows"].append(error_row(provider, args.commit, "Unexpected repository planning error."))
+                report["rows"].append(error_row(provider, args.commit, "Unexpected repository planning error.", repository_type))
                 report["preview_failed"] = True
     except SyncError as exc:
         report["preview_failed"] = True
@@ -702,12 +726,14 @@ def publish(plan: Planned) -> tuple[str, str]:
     return status, url
 
 
-def approved_rows(path: Path, checksum: str, preview_job_id: str, ident: dict) -> tuple[list[dict], frozenset[str], str]:
+def approved_rows(path: Path, checksum: str, preview_job_id: str, ident: dict, repository_type: str = "service") -> tuple[list[dict], frozenset[str], str]:
+    repository_prefix(repository_type)
     raw = path.read_bytes()
     if not HASH.fullmatch(checksum) or digest(raw) != checksum:
         raise SyncError("The approved preview checksum does not match.")
     report = read_json(raw)
     if (not isinstance(report, dict) or any(report.get(k) != v for k, v in ident.items())
+            or report.get("repository_type", "service") != repository_type
             or report.get("preview_job_id") != preview_job_id or not UUID.fullmatch(preview_job_id)
             or report.get("mode") not in {"sync", "reconcile"} or report.get("preview_failed") is not False
             or not isinstance(report.get("rows"), list)):
@@ -719,7 +745,7 @@ def approved_rows(path: Path, checksum: str, preview_job_id: str, ident: dict) -
         if not isinstance(row, dict) or not valid_provider(row.get("provider")):
             raise SyncError("Invalid approved provider.")
         provider = row["provider"]
-        if provider in names or row.get("repository") != f"{OWNER}/{PREFIX}{provider}":
+        if provider in names or row.get("repository") != f"{OWNER}/{repository_prefix(repository_type)}{provider}":
             raise SyncError("Duplicate or foreign approved provider.")
         names.add(provider)
         if row.get("status") == "WouldCreatePR":
@@ -740,13 +766,14 @@ def approved_rows(path: Path, checksum: str, preview_job_id: str, ident: dict) -
 
 
 def apply(args, ident: dict) -> None:
-    report = {**ident, "apply_job_id": os.environ["BUILDKITE_JOB_ID"], "failed": False,
+    repository_type = getattr(args, "repository_type", "service")
+    report = {**ident, "repository_type": repository_type, "apply_job_id": os.environ["BUILDKITE_JOB_ID"], "failed": False,
               "diagnostic": "", "rows": []}
     try:
-        expected, scope, mode = approved_rows(args.approved, args.checksum, args.preview_job_id, ident)
+        expected, scope, mode = approved_rows(args.approved, args.checksum, args.preview_job_id, ident, repository_type)
         report["mode"] = mode
         report["reconcile_paths"] = sorted(scope)
-        standards = load_reviewed_standards(args.work, args.commit)
+        standards = load_reviewed_standards(args.work, args.commit, repository_type)
         plans = []
         # Validate every approved repository and exact content digest before writing any.
         for row in expected:
@@ -785,6 +812,7 @@ def main() -> int:
         print("Python 3.10 or later is required.", file=sys.stderr)
         return 1
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repository-type", choices=["service", "module"], default="service")
     parser.add_argument("--commit", required=True)
     parser.add_argument("--work", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)

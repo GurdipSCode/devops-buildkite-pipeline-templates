@@ -1,0 +1,32 @@
+# Reusable module CI only. No Vault, backend credentials, plan or apply.
+agents:
+  queue: OpenTofu
+
+env:
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+
+steps:
+  - label: ":terraform: Module formatting"
+    key: module-format
+    command: pwsh -NoProfile -NonInteractive -File .buildkite/module-ci.ps1 -Action Format
+
+  - label: ":terraform: Module validation"
+    key: module-validate
+    command: pwsh -NoProfile -NonInteractive -File .buildkite/module-ci.ps1 -Action Validate
+
+  - label: ":mag: TFLint"
+    key: module-lint
+    command: pwsh -NoProfile -NonInteractive -File .buildkite/module-ci.ps1 -Action Lint
+
+  - label: ":shield: Checkov"
+    key: module-checkov
+    command: pwsh -NoProfile -NonInteractive -File .buildkite/module-ci.ps1 -Action Checkov
+
+  - label: ":shield: tfsec"
+    key: module-tfsec
+    command: pwsh -NoProfile -NonInteractive -File .buildkite/module-ci.ps1 -Action Tfsec
+
+  - label: ":shield: Trivy"
+    key: module-trivy
+    command: pwsh -NoProfile -NonInteractive -File .buildkite/module-ci.ps1 -Action Trivy

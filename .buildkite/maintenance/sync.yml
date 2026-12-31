@@ -9,16 +9,25 @@ env:
   MAINTENANCE_ALLOW_HTTP_LAB: "true"
 
 steps:
-  - block: ":clipboard: Synchronise provider pipelines"
+  - block: ":clipboard: Synchronise OpenTofu pipelines"
     key: maintenance-selection
     if: build.branch == "main" && build.pull_request.id == null
     fields:
-      - text: "Provider selection"
+      - select: "Repository type"
+        key: maintenance-repository-type
+        required: true
+        default: service
+        options:
+          - label: "Service repositories (devops-terraform-services-*)"
+            value: service
+          - label: "Module repositories (devops-terraform-modules-*)"
+            value: module
+      - text: "Repository suffixes"
         key: maintenance-providers
         required: true
         default: "axiom"
-        hint: "Use all, axiom, or a comma-separated list such as teamcity,kosli."
-      - select: "Environment readiness"
+        hint: "Use all or comma-separated suffixes (e.g. checkly,github). Only the selected repository type is included."
+      - select: "Environment readiness (services only)"
         key: maintenance-environment
         required: true
         default: "prd"
@@ -34,12 +43,12 @@ steps:
         required: true
         default: "block"
         options:
-          - label: "Exclude incomplete providers"
+          - label: "Exclude incomplete repositories"
             value: "block"
           - label: "Allow draft PRs (do not merge until ready)"
             value: "draft"
 
-  - label: ":mag: Preview synchronise provider pipelines"
+  - label: ":mag: Preview synchronise OpenTofu pipelines"
     key: maintenance-preview
     if: build.branch == "main" && build.pull_request.id == null
     depends_on: maintenance-selection

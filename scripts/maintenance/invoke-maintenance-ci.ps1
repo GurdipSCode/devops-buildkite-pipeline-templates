@@ -28,6 +28,7 @@ $locationPushed = $false
 function Invoke-CiRollout {
     param(
         [Parameter(Mandatory)]$Selection,
+        [ValidateSet('service','module')][string]$RepositoryType = 'service',
         [Parameter(Mandatory)][string[]]$Environment,
         [switch]$AllowIncomplete,
         [switch]$Apply,
@@ -44,6 +45,7 @@ function Invoke-CiRollout {
         Owner = 'GurdipSCode'
         Environment = $Environment
     }
+    if ($Mode -ne 'Initialize') { $arguments['RepositoryType'] = $RepositoryType }
     if ($Selection.All) {
         $arguments['All'] = $true
     }
@@ -124,7 +126,7 @@ function Show-CiResult {
     $lines.Add("Template commit: $commit")
     if ($Checksum) { $lines.Add("Approval checksum (SHA-256): **$Checksum**") }
     $lines.Add('')
-    $lines.Add('| Provider | Status | Pull request |')
+    $lines.Add('| Repository | Status | Pull request |')
     $lines.Add('|---|---|---|')
     foreach ($row in $Rows) {
         $provider = [string]$row.Provider
@@ -132,11 +134,15 @@ function Show-CiResult {
         if ($provider -cnotmatch '^[a-z][a-z0-9-]{0,62}$' -or $status -cnotmatch '^[A-Za-z]+$') {
             throw 'Invalid result row.'
         }
+        $repository = [string]$row.Repository
+        if ($repository -cnotmatch '^GurdipSCode/devops-terraform-(services|modules)-[a-z][a-z0-9-]{0,62}$') {
+            throw 'Invalid result repository.'
+        }
         $pr = [string]$row.PullRequest
-        $link = if ($pr -cmatch '^https://github\.com/GurdipSCode/devops-terraform-services-[a-z0-9-]+/pull/[0-9]+$') {
+        $link = if ($pr -cmatch '^https://github\.com/GurdipSCode/devops-terraform-(?:services|modules)-[a-z0-9-]+/pull/[0-9]+$') {
             "[Review PR]($pr)"
         } else { '' }
-        $lines.Add("| $provider | $status | $link |")
+        $lines.Add("| $repository | $status | $link |")
         Write-Host "$provider : $status"
     }
     $lines.Add('')
@@ -155,8 +161,8 @@ try {
         if ($previewJobId -notmatch '^[0-9a-f-]{36}$') { throw 'Invalid preview job identity.' }
 
         $null = Invoke-CiBuildkite -Arguments @(
-            'artifact','download','maintenance-preview.json','.',
-            '--step',$previewJobId,'--build',$env:BUILDKITE_BUILD_ID
+            'artifact','download','--step',$previewJobId,'--build',$env:BUILDKITE_BUILD_ID,
+            '--include-retried-jobs','maintenance-preview.json','.'
         )
         $planPath = Join-Path $work 'maintenance-preview.json'
         $planInfo = Get-Item -LiteralPath $planPath
@@ -174,6 +180,9 @@ try {
             $plan.preview_failed -ne $false) {
             throw 'Preview is not from this pipeline, build, mode and template commit.'
         }
+        $repositoryType = [string]$plan.repository_type
+        if ($repositoryType -cnotin @('service','module') -or ($Mode -eq 'Initialize' -and $repositoryType -cne 'service')) { throw 'Invalid approved repository type.' }
+        $prefix = if ($repositoryType -eq 'module') { 'devops-terraform-modules-' } else { 'devops-terraform-services-' }
         $environment = @($plan.environment)
         if ($environment.Count -lt 1 -or $environment.Count -gt 2 -or
             @($environment | Where-Object { $_ -cnotin @('dev','prd') }).Count -gt 0 -or
@@ -190,7 +199,7 @@ try {
         $selection = [pscustomobject]@{ All = $false; Names = $names }
         $baseCommits = @{}
         foreach ($row in $approvedRows) {
-            if ($row.Repository -cne "GurdipSCode/devops-terraform-services-$($row.Provider)" -or
+            if ($row.Repository -cne "GurdipSCode/$prefix$($row.Provider)" -or
                 $row.TargetCommit -cne $commit) {
                 throw 'Approved repository or template identity does not match.'
             }
@@ -199,7 +208,7 @@ try {
 
         Set-CiGitHubCredential -Access write -WorkDirectory $work -RoleId $roleId -SecretId $secretId
         $roleId = $null; $secretId = $null
-        $recheck = Invoke-CiRollout -Selection $selection -Environment $environment `
+        $recheck = Invoke-CiRollout -Selection $selection -RepositoryType $repositoryType -Environment $environment `
             -AllowIncomplete:$allowIncomplete -ExpectedBaseCommits $baseCommits
         if ($recheck.Failed) {
             Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
@@ -209,7 +218,7 @@ try {
         Assert-CiPreviewRows -Approved $approvedRows -Current $recheck.Rows
 
         Write-Host '[OK] Approved SHA, target set, provider base commits and readiness verified.'
-        $result = Invoke-CiRollout -Selection $selection -Environment $environment `
+        $result = Invoke-CiRollout -Selection $selection -RepositoryType $repositoryType -Environment $environment `
             -AllowIncomplete:$allowIncomplete -ExpectedBaseCommits $baseCommits -Apply
         Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
         $null = Publish-CiReport -Name 'maintenance-apply.json' -Data $result
@@ -221,6 +230,13 @@ try {
         return
     }
 
+    $repositoryType = if ($Mode -eq 'Update') {
+        Get-CiMetadata -Key 'maintenance-repository-type'
+    } elseif ($Mode -eq 'Audit' -and $env:MAINTENANCE_AUDIT_REPOSITORY_TYPE) {
+        $env:MAINTENANCE_AUDIT_REPOSITORY_TYPE
+    } else { 'service' }
+    if ($repositoryType -cnotin @('service','module')) { throw 'Invalid repository type.' }
+    Write-Host "[INFO] Repository type: $repositoryType"
     if ($Phase -eq 'Audit') {
         $selectionText = if ($env:MAINTENANCE_AUDIT_PROVIDERS) { $env:MAINTENANCE_AUDIT_PROVIDERS } else { 'all' }
         $environmentText = if ($env:MAINTENANCE_AUDIT_ENVIRONMENT) { $env:MAINTENANCE_AUDIT_ENVIRONMENT } else { 'prd' }
@@ -239,10 +255,10 @@ try {
 
     Set-CiGitHubCredential -Access read -WorkDirectory $work -RoleId $roleId -SecretId $secretId
     $roleId = $null; $secretId = $null
-    $result = Invoke-CiRollout -Selection $selection -Environment $environment -AllowIncomplete:$allowIncomplete
+    $result = Invoke-CiRollout -Selection $selection -RepositoryType $repositoryType -Environment $environment -AllowIncomplete:$allowIncomplete
     Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
     if ($Phase -eq 'Audit') {
-        $report = [ordered]@{ template_commit = $commit; environment = $environment; failed = $result.Failed; diagnostic = $result.Diagnostic; rows = $result.Rows }
+        $report = [ordered]@{ template_commit = $commit; repository_type = $repositoryType; environment = $environment; failed = $result.Failed; diagnostic = $result.Diagnostic; rows = $result.Rows }
         $null = Publish-CiReport -Name 'maintenance-audit.json' -Data $report
         Show-CiResult -Rows $result.Rows -Context 'audit'
         if ($result.Failed) { throw 'Audit reported one or more repository errors.' }
@@ -253,6 +269,7 @@ try {
     $plan = [ordered]@{
         schema_version = 1
         mode = $Mode
+        repository_type = $repositoryType
         pipeline_slug = $env:BUILDKITE_PIPELINE_SLUG
         build_id = $env:BUILDKITE_BUILD_ID
         preview_job_id = $env:BUILDKITE_JOB_ID

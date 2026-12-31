@@ -67,6 +67,8 @@ try {
         Write-Host '[INFO] Reading Buildkite rollout inputs.'
         $mode = Get-CiMetadata -Key 'standards-mode'
         if ($mode -cnotin @('audit','sync','reconcile')) { throw 'Invalid standards mode.' }
+        $repositoryType = Get-CiMetadata -Key 'standards-repository-type'
+        if ($repositoryType -cnotin @('service','module')) { throw 'Invalid repository type.' }
         $selection = Get-CiProviderSelection -Value (Get-CiMetadata -Key 'standards-providers')
         $providers = if ($selection.All) { 'all' } else { $selection.Names -join ',' }
         $scope = if ($mode -ceq 'reconcile') {
@@ -80,7 +82,7 @@ try {
         else { 'none' }
         Write-Host "[OK] Validated required rollout metadata for mode: $mode"
         $report = Join-Path $reportDir (Get-StandardsArtifactName -Phase Preview -JobId $env:BUILDKITE_JOB_ID)
-        $argsList = @('--commit',$commit,'--work',$work,'--output',$report,'preview','--mode',$mode,'--providers',$providers,'--reconcile-paths',$scope)
+        $argsList = @('--repository-type',$repositoryType,'--commit',$commit,'--work',$work,'--output',$report,'preview','--mode',$mode,'--providers',$providers,'--reconcile-paths',$scope)
         $access = 'read'
     }
     else {
@@ -101,10 +103,12 @@ try {
             $approved.template_commit -cne $commit -or $approved.preview_job_id -cne $previewJob) {
             throw 'The approved preview belongs to a different or unsuccessful build.'
         }
+        $repositoryType = [string]$approved.repository_type
+        if ($repositoryType -cnotin @('service','module')) { throw 'Invalid approved repository type.' }
         $eligibleCount = @($approved.rows | Where-Object { $_.status -ceq 'WouldCreatePR' }).Count
         if ($eligibleCount -eq 0) { throw 'No eligible approved changes.' }
         $report = Join-Path $reportDir (Get-StandardsArtifactName -Phase Apply -JobId $env:BUILDKITE_JOB_ID)
-        $argsList = @('--commit',$commit,'--work',$work,'--output',$report,'apply','--approved',$approvedPath,'--checksum',$approvedChecksum,'--preview-job-id',$previewJob)
+        $argsList = @('--repository-type',$repositoryType,'--commit',$commit,'--work',$work,'--output',$report,'apply','--approved',$approvedPath,'--checksum',$approvedChecksum,'--preview-job-id',$previewJob)
         $access = 'write'
     }
 
@@ -124,7 +128,7 @@ try {
     $result = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json -AsHashtable
     $rows = @($result.rows)
     $annotation = [System.Collections.Generic.List[string]]::new()
-    $annotation.Add("## Repository standards $Phase")
+    $annotation.Add("## Repository standards $Phase ($repositoryType)")
     $annotation.Add('')
     if ($result.Contains('mode')) { $annotation.Add("Operation: **$($result.mode)**") }
     if ($result.Contains('reconcile_paths') -and @($result.reconcile_paths).Count -gt 0) {

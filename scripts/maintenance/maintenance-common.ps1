@@ -8,7 +8,15 @@ function Get-MaintenanceTemplateRepository {
     return 'https://github.com/GurdipSCode/devops-buildkite-pipeline-templates.git'
 }
 
+function Get-MaintenanceRepositoryPrefix {
+    param([ValidateSet('service','module')][string]$RepositoryType = 'service')
+    if ($RepositoryType -eq 'module') { return 'devops-terraform-modules-' }
+    return 'devops-terraform-services-'
+}
+
 function Get-ManagedPipelineFiles {
+    param([ValidateSet('service','module')][string]$RepositoryType = 'service')
+    if ($RepositoryType -eq 'module') { return @('pipeline.yml', 'module-ci.ps1') }
     return @(
         'pipeline.yml'
         'validate.yml'
@@ -104,7 +112,8 @@ function Get-ServiceRepositoryTarget {
     param(
         [Parameter(Mandatory)][string]$Owner,
         [string[]]$Provider = @(),
-        [switch]$All
+        [switch]$All,
+        [ValidateSet('service','module')][string]$RepositoryType = 'service'
     )
 
     if ($All.IsPresent -eq ($Provider.Count -gt 0)) {
@@ -116,7 +125,7 @@ function Get-ServiceRepositoryTarget {
     }
 
     $fields = 'name,nameWithOwner,defaultBranchRef,isArchived,isFork'
-    $prefix = 'devops-terraform-services-'
+    $prefix = Get-MaintenanceRepositoryPrefix -RepositoryType $RepositoryType
     $rows = @()
 
     if ($All) {
@@ -151,7 +160,7 @@ function Get-ServiceRepositoryTarget {
 
         $name = [string]$row['name']
 
-        if ($name -cnotmatch '^devops-terraform-services-([a-z][a-z0-9-]{0,62})$') {
+        if ($name -cnotmatch ('^' + [regex]::Escape($prefix) + '([a-z][a-z0-9-]{0,62})$')) {
             if ($All) { continue }
             throw '[maintenance] Repository name does not match the provider naming convention.'
         }
@@ -190,7 +199,8 @@ function Get-ServiceRepositoryTarget {
 function Get-ReviewedTemplateCheckout {
     param(
         [Parameter(Mandatory)][string]$Commit,
-        [Parameter(Mandatory)][string]$WorkRoot
+        [Parameter(Mandatory)][string]$WorkRoot,
+        [ValidateSet('service','module')][string]$RepositoryType = 'service'
     )
 
     if ($Commit -cnotmatch '^(?:[0-9a-f]{40}|[0-9a-f]{64})$') {
@@ -221,16 +231,19 @@ function Get-ReviewedTemplateCheckout {
         throw '[maintenance] Template checkout does not match the reviewed commit.'
     }
 
-    foreach ($directory in @('templates', 'templates/service', 'templates/service/.buildkite')) {
+    $RepositoryType = $RepositoryType.ToLowerInvariant()
+    foreach ($directory in @('templates', "templates/$RepositoryType", "templates/$RepositoryType/.buildkite")) {
         Assert-SafeLocalPath -Path (Join-Path $path $directory)
     }
 
-    $source = Join-Path $path 'templates/service/.buildkite'
-    foreach ($name in (Get-ManagedPipelineFiles)) {
+    $source = Join-Path $path "templates/$RepositoryType/.buildkite"
+    foreach ($name in (Get-ManagedPipelineFiles -RepositoryType $RepositoryType)) {
         Assert-SafeLocalPath -Path (Join-Path $source $name) -ExpectFile
     }
 
-    Assert-SafeLocalPath -Path (Join-Path $path 'scripts/run.ps1') -ExpectFile
+    if ($RepositoryType -eq 'service') {
+        Assert-SafeLocalPath -Path (Join-Path $path 'scripts/run.ps1') -ExpectFile
+    }
 
     [pscustomobject]@{
         Root    = $path
@@ -328,13 +341,21 @@ function Get-ServicePipelineChange {
         [Parameter(Mandatory)][string]$RepositoryRoot,
         [Parameter(Mandatory)][string]$Source,
         [Parameter(Mandatory)][string]$Provider,
-        [Parameter(Mandatory)][string]$Commit
+        [Parameter(Mandatory)][string]$Commit,
+        [ValidateSet('service','module')][string]$RepositoryType = 'service'
     )
 
     $buildkite = Join-Path $RepositoryRoot '.buildkite'
     Assert-SafeLocalPath -Path $buildkite -AllowMissing
 
-    $managed = @(Get-ManagedPipelineFiles) + @('service.json')
+    $RepositoryType = $RepositoryType.ToLowerInvariant()
+    $manifestName = "$RepositoryType.json"
+    $identityKey = if ($RepositoryType -eq 'module') { 'module' } else { 'provider' }
+    $otherManifest = if ($RepositoryType -eq 'module') { 'service.json' } else { 'module.json' }
+    if (Test-Path -LiteralPath (Join-Path $buildkite $otherManifest)) {
+        throw '[maintenance] Repository contains the other repository family manifest. Review manually.'
+    }
+    $managed = @(Get-ManagedPipelineFiles -RepositoryType $RepositoryType) + @($manifestName)
 
     # Git for Windows may check out symbolic links as ordinary text files.
     # Check the index as well as filesystem attributes.
@@ -352,7 +373,7 @@ function Get-ServicePipelineChange {
     $contents = [ordered]@{}
     $templateUrl = Get-MaintenanceTemplateRepository
 
-    foreach ($name in (Get-ManagedPipelineFiles)) {
+    foreach ($name in (Get-ManagedPipelineFiles -RepositoryType $RepositoryType)) {
         $from = Join-Path $Source $name
         $to = Join-Path $buildkite $name
         Assert-SafeLocalPath -Path $to -ExpectFile -AllowMissing
@@ -371,7 +392,7 @@ function Get-ServicePipelineChange {
         }
     }
 
-    $manifestPath = Join-Path $buildkite 'service.json'
+    $manifestPath = Join-Path $buildkite $manifestName
     Assert-SafeLocalPath -Path $manifestPath -ExpectFile -AllowMissing
 
     $hasManifest = Test-Path -LiteralPath $manifestPath -PathType Leaf
@@ -381,11 +402,11 @@ function Get-ServicePipelineChange {
     if ($hasManifest) {
         $manifest = Read-MaintenanceJson -Text (Read-TextFileStrict -Path $manifestPath)
         if ($manifest -isnot [System.Collections.IDictionary]) {
-            throw '[maintenance] Existing service.json must be a JSON object.'
+            throw '[maintenance] Existing pipeline manifest must be a JSON object.'
         }
 
-        if ($manifest.Contains('provider') -and [string]$manifest['provider'] -cne $Provider) {
-            throw '[maintenance] Existing manifest provider does not match the repository.'
+        if ($manifest.Contains($identityKey) -and [string]$manifest[$identityKey] -cne $Provider) {
+            throw "[maintenance] Existing manifest $identityKey does not match the repository."
         }
 
         if ($manifest.Contains('templates_repository') -and [string]$manifest['templates_repository'] -cne $templateUrl) {
@@ -399,11 +420,11 @@ function Get-ServicePipelineChange {
     }
 
     $desiredManifest = @{
-        provider             = $Provider
         templates_repository = $templateUrl
         templates_commit     = $Commit
     }
 
+    $desiredManifest[$identityKey] = $Provider
     foreach ($entry in $desiredManifest.GetEnumerator()) {
         if (-not $manifest.Contains($entry.Key) -or [string]$manifest[$entry.Key] -cne $entry.Value) {
             $manifestChanged = $true
@@ -413,8 +434,8 @@ function Get-ServicePipelineChange {
     }
 
     if ($manifestChanged) {
-        $contents['service.json'] = (ConvertTo-Json -InputObject $manifest -Depth 30 -WarningAction Stop) + "`n"
-        $changes.Add('service.json')
+        $contents[$manifestName] = (ConvertTo-Json -InputObject $manifest -Depth 30 -WarningAction Stop) + "`n"
+        $changes.Add($manifestName)
     }
 
     [pscustomobject]@{
@@ -481,6 +502,7 @@ function Invoke-ServicePipelineRollout {
         [Parameter(Mandatory)][ValidateSet('Initialize', 'Update', 'Audit')][string]$Mode,
         [Parameter(Mandatory)][ValidatePattern('^(?:[0-9a-f]{40}|[0-9a-f]{64})$')][string]$TemplateCommit,
         [string]$Owner = 'GurdipSCode',
+        [ValidateSet('service','module')][string]$RepositoryType = 'service',
         [string[]]$Provider = @(),
         [switch]$All,
         [ValidateSet('dev', 'prd')][string[]]$Environment = @('dev', 'prd'),
@@ -536,13 +558,13 @@ function Invoke-ServicePipelineRollout {
             -Arguments @('auth', 'status', '--hostname', 'github.com') `
             -Operation 'Check GitHub authentication'
 
-        $targets = @(Get-ServiceRepositoryTarget -Owner $Owner -Provider $Provider -All:$All)
+        $targets = @(Get-ServiceRepositoryTarget -Owner $Owner -Provider $Provider -All:$All -RepositoryType $RepositoryType)
         if ($targets.Count -eq 0) {
             throw '[maintenance] No matching provider repositories were found.'
         }
 
         $workRoot = New-MaintenanceWorkDirectory
-        $template = Get-ReviewedTemplateCheckout -Commit $TemplateCommit -WorkRoot $workRoot
+        $template = Get-ReviewedTemplateCheckout -Commit $TemplateCommit -WorkRoot $workRoot -RepositoryType $RepositoryType
         $hadFailure = $false
 
         foreach ($target in $targets) {
@@ -575,16 +597,19 @@ function Invoke-ServicePipelineRollout {
                     ($checkout.Empty -or $baseCommit -cne [string]$ExpectedBaseCommits[$target.Provider])) {
                     throw '[maintenance] Provider main changed since preview. Start a new maintenance build.'
                 }
-                $issues = @(Get-TemplateReadinessIssue -TemplateRoot $template.Root `
-                    -Provider $target.Provider -Environment $Environment)
-
-                # A pipeline scaffold is not an OpenTofu configuration.
-                if (@(Get-ChildItem -LiteralPath $checkout.Path -File -Filter '*.tf').Count -eq 0) {
-                    $issues += 'No root Terraform/OpenTofu .tf files; deployment is not ready.'
+                if ($RepositoryType -eq 'service') {
+                    $issues = @(Get-TemplateReadinessIssue -TemplateRoot $template.Root `
+                        -Provider $target.Provider -Environment $Environment)
+                    if (@(Get-ChildItem -LiteralPath $checkout.Path -File -Filter '*.tf').Count -eq 0) {
+                        $issues += 'No root Terraform/OpenTofu .tf files; deployment is not ready.'
+                    }
+                }
+                elseif (@(Get-ChildItem -LiteralPath $checkout.Path -File | Where-Object { $_.Extension -in @('.tf','.tofu') }).Count -eq 0) {
+                    $issues += 'No root Terraform/OpenTofu module source files.'
                 }
 
                 $change = Get-ServicePipelineChange -RepositoryRoot $checkout.Path `
-                    -Source $template.Source -Provider $target.Provider -Commit $TemplateCommit
+                    -Source $template.Source -Provider $target.Provider -Commit $TemplateCommit -RepositoryType $RepositoryType
 
                 $currentCommit = $change.CurrentPin
                 $changedFiles = @($change.ChangedFiles)
@@ -776,9 +801,13 @@ function Invoke-ServicePipelineRollout {
                     'Updates only managed Buildkite pipeline files and the shared template commit pin.'
                     ''
                     "Reviewed template commit: $TemplateCommit"
-                    "Target provider: $($target.Provider)"
+                    "Target $($RepositoryType): $($target.Provider)"
                     ''
-                    'Review provider-specific policy profiles, mock tests, agent tools, Vault access, encrypted plan key and secret policies before merge.'
+                    $(if ($RepositoryType -eq 'module') {
+                        'Review module compatibility and credential-free validation/security gates before merge.'
+                    } else {
+                        'Review provider-specific policy profiles, mock tests, agent tools, Vault access, encrypted plan key and secret policies before merge.'
+                    })
                     'No Terraform files, Vault secrets or Buildkite pipeline settings are changed by this PR.'
                 )
 

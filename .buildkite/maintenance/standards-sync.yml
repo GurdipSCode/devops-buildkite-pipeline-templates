@@ -22,11 +22,20 @@ steps:
             value: sync
           - label: "Reconcile (replace conflicting managed files via reviewed PRs)"
             value: reconcile
-      - text: "Providers"
+      - select: "Repository type"
+        key: standards-repository-type
+        required: true
+        default: service
+        options:
+          - label: "Service repositories (devops-terraform-services-*)"
+            value: service
+          - label: "Module repositories (devops-terraform-modules-*)"
+            value: module
+      - text: "Repository suffixes"
         key: standards-providers
         required: true
         default: checkly
-        hint: "checkly, axiom, teamcity,kosli, or all"
+        hint: "Suffixes such as checkly, axiom, teamcity,kosli, or all (selected type only)"
       - text: "Reconcile scope (Reconcile only)"
         key: standards-reconcile-paths
         required: true
