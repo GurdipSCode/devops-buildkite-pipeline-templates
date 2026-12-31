@@ -1,0 +1,9 @@
+{
+  "schema_version": 2,
+  "defaults": {
+    "buildkite_validation_checks": [
+      "buildkite/opentofu-module-validation"
+    ]
+  },
+  "providers": {}
+}

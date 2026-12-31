@@ -30,3 +30,12 @@ steps:
   - label: ":shield: Trivy"
     key: module-trivy
     command: pwsh -NoProfile -NonInteractive -File .buildkite/module-ci.ps1 -Action Trivy
+
+# The required context is the outcome of the entire validation build.
+# Exclude main-branch deployment builds and include non-main merge-queue builds.
+# This must not signal success for a blocked build.
+notify:
+  - github_commit_status:
+      context: "buildkite/opentofu-module-validation"
+      blocked_builds_as_pending: true
+    if: build.branch != "main" || build.pull_request.id != null

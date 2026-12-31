@@ -41,3 +41,12 @@ steps:
 
 # GitGuardian is enforced as a required GitHub status check.
 # No GitGuardian token is injected into pull-request agents.
+
+# The required context is the outcome of the entire validation build.
+# Exclude main-branch deployment builds and include non-main merge-queue builds.
+# This must not signal success for a blocked build.
+notify:
+  - github_commit_status:
+      context: "buildkite/opentofu-validation"
+      blocked_builds_as_pending: true
+    if: build.branch != "main" || build.pull_request.id != null

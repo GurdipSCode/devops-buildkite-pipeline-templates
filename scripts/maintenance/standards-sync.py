@@ -37,6 +37,14 @@ CONFIG = "config/repository-standards.json"
 OVERRIDES = "config/repository-standards-overrides.json"
 MODULE_OVERRIDES = "config/repository-standards-module-overrides.json"
 MODULE_TEMPLATE_DIR = "templates/module/governance"
+VALIDATION_CONTEXT = {
+    "service": "buildkite/opentofu-validation",
+    "module": "buildkite/opentofu-module-validation",
+}
+VALIDATION_FILE = {
+    "service": ".buildkite/validate.yml",
+    "module": ".buildkite/pipeline.yml",
+}
 MODULE_SPECIFIC = {".coderabbit.yaml", ".github/pull_request_template.md",
                    "README-repository-governance.md", "docs/architecture.md",
                    "docs/operations.md", "docs/recovery.md"}
@@ -265,6 +273,38 @@ class Standards:
     files: dict[str, bytes]
     overrides: dict[str, dict]
     repository_type: str = "service"
+    default_checks: tuple[str, ...] = ()
+    validation_template: bytes | None = None
+
+
+def parse_validation_config(config: object, repository_type: str) -> tuple[tuple[str, ...], dict[str, dict]]:
+    repository_prefix(repository_type)
+    if not isinstance(config, dict) or type(config.get("schema_version")) is not int:
+        raise SyncError("Invalid standards overrides.")
+    version = config["schema_version"]
+    fields = {"schema_version", "providers"}
+    if version == 2:
+        fields.add("defaults")
+    elif version != 1:
+        raise SyncError("Unsupported standards overrides schema version.")
+    if set(config) != fields or not isinstance(config.get("providers"), dict):
+        raise SyncError("Invalid standards overrides fields.")
+    overrides = config["providers"]
+    for name, settings in overrides.items():
+        if not valid_provider(name) or not isinstance(settings, dict) or set(settings) != {"buildkite_validation_checks"}:
+            raise SyncError("Unknown provider override configuration.")
+        check_names(settings["buildkite_validation_checks"])
+    if version == 1:
+        return (), overrides
+    defaults = config["defaults"]
+    if not isinstance(defaults, dict) or set(defaults) != {"buildkite_validation_checks"}:
+        raise SyncError("Invalid default validation configuration.")
+    checks = tuple(check_names(defaults["buildkite_validation_checks"]))
+    # Default only to the exact context published by the shared family template.
+    # Additional or custom checks belong in expressly reviewed repo overrides.
+    if checks != (VALIDATION_CONTEXT[repository_type],):
+        raise SyncError("Default validation check must match the repository-family template context.")
+    return checks, overrides
 
 
 def load_standards(snapshot: Snapshot, commit: str, repository_type: str = "service") -> Standards:
@@ -283,20 +323,28 @@ def load_standards(snapshot: Snapshot, commit: str, repository_type: str = "serv
     if modes != ALLOWED:
         raise SyncError("Central inventory differs from the engine allowlist.")
     config = read_json(required(snapshot, MODULE_OVERRIDES if repository_type == "module" else OVERRIDES))
-    if not isinstance(config, dict) or config.get("schema_version") != 1 or not isinstance(config.get("providers"), dict):
-        raise SyncError("Invalid standards overrides.")
-    overrides = config["providers"]
-    for name, settings in overrides.items():
-        if not valid_provider(name) or not isinstance(settings, dict) or set(settings) != {"buildkite_validation_checks"}:
-            raise SyncError("Unknown provider override configuration.")
-        check_names(settings["buildkite_validation_checks"])
+    default_checks, overrides = parse_validation_config(config, repository_type)
+    validation_template = None
+    if default_checks:
+        validation_template = normal(required(snapshot, f"templates/{repository_type}/{VALIDATION_FILE[repository_type]}"))
+        expected_notification = (
+            'notify:\n'
+            '  - github_commit_status:\n'
+            f'      context: "{VALIDATION_CONTEXT[repository_type]}"\n'
+            '      blocked_builds_as_pending: true\n'
+            '    if: build.branch != "main" || build.pull_request.id != null\n'
+        ).encode()
+        # Deliberately require the reviewed, canonical notification block;
+        # fail closed if a template edit removes or changes its semantics.
+        if not validation_template.endswith(expected_notification):
+            raise SyncError("Central validation pipeline does not publish the expected default status.")
     files = {p: normal(required(snapshot,
             f"{MODULE_TEMPLATE_DIR if repository_type == 'module' and p in MODULE_SPECIFIC else TEMPLATE_DIR}/{p}"))
              for p in modes}
     if files[".mergify.yml"].count(PLACEHOLDER.encode()) != 3:
         # One explanatory comment, two actual check conditions.
         raise SyncError("Unexpected Mergify template placeholder count.")
-    return Standards(commit, files, overrides, repository_type)
+    return Standards(commit, files, overrides, repository_type, default_checks, validation_template)
 
 
 def render_mergify(template: bytes, checks: list[str]) -> bytes:
@@ -455,9 +503,25 @@ def plan_repository(snapshot: Snapshot, provider: str, base: str, standards: Sta
                     raise SyncError("Alternative configuration appeared beside a managed file.")
                 row["deferred"].append({"path": path, "reason": "Alternative configuration already exists: " + ", ".join(alternatives)})
                 continue
-            if mode == "render" and provider not in standards.overrides:
-                row["deferred"].append({"path": path, "reason": "Configure exact Buildkite PR validation check names centrally."})
-                continue
+            checks = None
+            if mode == "render":
+                if provider in standards.overrides:
+                    # Explicit lists replace, rather than silently supplement, the default.
+                    checks = standards.overrides[provider]["buildkite_validation_checks"]
+                elif standards.default_checks:
+                    # Do not deploy the status requirement before pipeline sync has
+                    # installed the matching validation template on target main.
+                    validation_path = VALIDATION_FILE[repository_type]
+                    installed = snapshot.get(validation_path)
+                    if (installed is None or standards.validation_template is None
+                            or normal(installed.data) != standards.validation_template):
+                        row["deferred"].append({"path": path, "reason":
+                            f"Default validation status deferred: sync and merge the matching {validation_path} first."})
+                        continue
+                    checks = list(standards.default_checks)
+                else:
+                    row["deferred"].append({"path": path, "reason": "Configure exact Buildkite PR validation check names centrally."})
+                    continue
             desired = standards.files[path]
             if mode == "seed-only":
                 if old is None:
@@ -466,7 +530,7 @@ def plan_repository(snapshot: Snapshot, provider: str, base: str, standards: Sta
                     row["preserved"].append(path)
                 continue
             if mode == "render":
-                desired = render_mergify(desired, standards.overrides[provider]["buildkite_validation_checks"])
+                desired = render_mergify(desired, checks)
             if mode == "merge":
                 try:
                     merged, hashed = merge_ignore(old.data if old else None, desired, previous)
