@@ -252,6 +252,72 @@ function Get-ReviewedTemplateCheckout {
     }
 }
 
+function Get-ModuleConfigurationDirectory {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [ValidateSet('Module', 'Example')][string]$Kind = 'Module'
+    )
+
+    # Keep this function identical in maintenance-common.ps1 and module-ci.ps1.
+    # Modules are the repository root and directories under modules/.
+    # Examples are validated separately; they never satisfy module readiness.
+    $root = Get-Item -LiteralPath $RepositoryRoot -Force -ErrorAction Stop
+    if (-not $root.PSIsContainer -or
+        ($root.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw 'Module repository root must be a real directory.'
+    }
+
+    $anchor = if ($Kind -eq 'Module') { 'modules' } else { 'examples' }
+    $pending = [System.Collections.Generic.Queue[object]]::new()
+    $found = [System.Collections.Generic.List[string]]::new()
+    $pending.Enqueue(@{
+        Directory = $root
+        Recursive = $false
+        Inspect = ($Kind -eq 'Module')
+    })
+
+    while ($pending.Count -gt 0) {
+        $entry = $pending.Dequeue()
+        $directory = $entry.Directory
+        # Enumerate directly rather than using -Recurse, so junctions/symlinks
+        # cannot pull unrelated workspaces into module discovery.
+        $children = @(Get-ChildItem -LiteralPath $directory.FullName -Force -ErrorAction Stop)
+        $hasConfiguration = $false
+
+        foreach ($item in $children) {
+            if ($item.PSIsContainer) {
+                if (-not $entry.Recursive -and $item.Name -ine $anchor) { continue }
+                if ($item.Name.StartsWith('.') -or $item.Name -ieq 'node_modules') { continue }
+                if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                    throw "Refusing symbolic link or reparse point in module discovery: $($item.Name)"
+                }
+                $pending.Enqueue(@{
+                    Directory = $item
+                    Recursive = $true
+                    Inspect = $true
+                })
+            }
+            elseif (-not $entry.Recursive -and $item.Name -ieq $anchor -and
+                ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw "Refusing symbolic link or reparse point at $anchor."
+            }
+            elseif ($entry.Inspect -and $item.Extension -in @('.tf', '.tofu')) {
+                if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                    throw "Refusing symbolic link or reparse point for module source: $($item.Name)"
+                }
+                $hasConfiguration = $true
+            }
+        }
+
+        if ($hasConfiguration) {
+            $found.Add($directory.FullName)
+        }
+    }
+
+    $found | Sort-Object
+}
+
 function Get-TemplateReadinessIssue {
     param(
         [Parameter(Mandatory)][string]$TemplateRoot,
@@ -604,8 +670,8 @@ function Invoke-ServicePipelineRollout {
                         $issues += 'No root Terraform/OpenTofu .tf files; deployment is not ready.'
                     }
                 }
-                elseif (@(Get-ChildItem -LiteralPath $checkout.Path -File | Where-Object { $_.Extension -in @('.tf','.tofu') }).Count -eq 0) {
-                    $issues += 'No root Terraform/OpenTofu module source files.'
+                elseif (@(Get-ModuleConfigurationDirectory -RepositoryRoot $checkout.Path -Kind Module).Count -eq 0) {
+                    $issues += 'No Terraform/OpenTofu module source files at repository root or under modules/.'
                 }
 
                 $change = Get-ServicePipelineChange -RepositoryRoot $checkout.Path `
