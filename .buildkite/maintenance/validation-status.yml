@@ -1,0 +1,45 @@
+agents:
+  queue: OpenTofu
+
+env:
+  VAULT_ADDR: "http://vaultdev.gssira.com:8200"
+  VAULT_NAMESPACE: "DevOps"
+  MAINTENANCE_ALLOW_HTTP_LAB: "true"
+
+steps:
+  - block: ":clipboard: Select validation status rollout"
+    key: status-selection
+    if: build.branch == "main" && build.pull_request.id == null
+    fields:
+      - select: "Repository type"
+        key: status-repository-type
+        required: true
+        default: service
+        options:
+          - label: "Service repositories (devops-terraform-services-*)"
+            value: service
+          - label: "Module repositories (devops-terraform-modules-*)"
+            value: module
+      - text: "Repository suffixes"
+        key: status-providers
+        required: true
+        hint: "Comma-separated suffixes for the selected repository type (e.g. checkly). Select only repositories whose fallback validation template is merged."
+        default: "checkly"
+      - select: "PR isolation and maintenance window"
+        key: status-safety-review
+        required: true
+        options:
+          - label: "Confirmed isolated PR execution, main-only Vault secrets, and no concurrent pipeline configuration edits"
+            value: confirmed
+          - label: "Not confirmed (stop without changes)"
+            value: stop
+
+  - label: ":mag: Preview Buildkite validation settings"
+    key: status-preview
+    depends_on: status-selection
+    if: build.branch == "main" && build.pull_request.id == null
+    secrets:
+      VAULT_APPROLE_ROLE_ID: devops_terraform_services_pipeline_maintenance_read_roleid
+      VAULT_APPROLE_SECRET_ID: devops_terraform_services_pipeline_maintenance_read_secretid
+    command: python scripts/maintenance/validation-status-ci.py preview
+    timeout_in_minutes: 30

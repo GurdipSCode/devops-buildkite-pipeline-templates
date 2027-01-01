@@ -1,0 +1,28 @@
+env:
+  VAULT_ADDR: "http://vaultdev.gssira.com:8200"
+  VAULT_NAMESPACE: "DevOps"
+  MAINTENANCE_ALLOW_HTTP_LAB: "true"
+
+steps:
+  - block: ":lock: Approve validation status reconciliation"
+    key: status-approval
+    depends_on: status-preview
+    if: build.branch == "main" && build.pull_request.id == null
+    prompt: "Review validation-status-preview.json and confirm its exact SHA-256. Do not edit the target pipeline settings during this operation."
+    fields:
+      - text: "Preview SHA-256"
+        key: status-approved-checksum
+        required: true
+  - label: ":gear: Apply Buildkite validation settings"
+    key: status-apply
+    if: build.branch == "main" && build.pull_request.id == null
+    depends_on: status-approval
+    agents:
+      queue: OpenTofu
+    concurrency: 1
+    concurrency_group: "platform-service-validation-status"
+    secrets:
+      VAULT_APPROLE_ROLE_ID: devops_terraform_services_pipeline_maintenance_write_roleid
+      VAULT_APPROLE_SECRET_ID: devops_terraform_services_pipeline_maintenance_write_secretid
+    command: python scripts/maintenance/validation-status-ci.py apply
+    timeout_in_minutes: 30

@@ -332,7 +332,8 @@ def load_standards(snapshot: Snapshot, commit: str, repository_type: str = "serv
             '  - github_commit_status:\n'
             f'      context: "{VALIDATION_CONTEXT[repository_type]}"\n'
             '      blocked_builds_as_pending: true\n'
-            '    if: build.branch != "main" || build.pull_request.id != null\n'
+            '    if: (build.branch != "main" || build.pull_request.id != null) '
+            '&& build.env("PLATFORM_VALIDATION_STATUS_OWNER") != "initial-v1"\n'
         ).encode()
         # Deliberately require the reviewed, canonical notification block;
         # fail closed if a template edit removes or changes its semantics.

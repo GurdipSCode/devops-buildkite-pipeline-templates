@@ -1,62 +1,24 @@
-# Upload this file from a dedicated, protected-main Buildkite pipeline.
+# Existing devops-platform-opentofu-pipeline-sync initial upload target.
 agents:
   queue: OpenTofu
 
-env:
-  VAULT_ADDR: "http://vaultdev.gssira.com:8200"
-  VAULT_NAMESPACE: "DevOps"
-  # Explicit exception for your isolated Vault development instance.
-  MAINTENANCE_ALLOW_HTTP_LAB: "true"
-
 steps:
-  - block: ":clipboard: Synchronise OpenTofu pipelines"
-    key: maintenance-selection
+  - block: ":clipboard: Select OpenTofu pipeline maintenance"
+    key: sync-operation-input
     if: build.branch == "main" && build.pull_request.id == null
     fields:
-      - select: "Repository type"
-        key: maintenance-repository-type
+      - select: "Operation"
+        key: sync-operation
         required: true
-        default: service
+        default: repositories
         options:
-          - label: "Service repositories (devops-terraform-services-*)"
-            value: service
-          - label: "Module repositories (devops-terraform-modules-*)"
-            value: module
-      - text: "Repository suffixes"
-        key: maintenance-providers
-        required: true
-        default: "axiom"
-        hint: "Use all or comma-separated suffixes (e.g. checkly,github). Only the selected repository type is included."
-      - select: "Environment readiness (services only)"
-        key: maintenance-environment
-        required: true
-        default: "prd"
-        options:
-          - label: "Production"
-            value: "prd"
-          - label: "Development"
-            value: "dev"
-          - label: "Both environments"
-            value: "both"
-      - select: "Missing prerequisites"
-        key: maintenance-incomplete
-        required: true
-        default: "block"
-        options:
-          - label: "Exclude incomplete repositories"
-            value: "block"
-          - label: "Allow draft PRs (do not merge until ready)"
-            value: "draft"
+          - label: "Synchronise repository pipeline files"
+            value: repositories
+          - label: "Reconcile Buildkite validation status (services or modules)"
+            value: validation-status
 
-  - label: ":mag: Preview synchronise OpenTofu pipelines"
-    key: maintenance-preview
+  - label: ":pipeline: Load selected maintenance workflow"
+    key: sync-operation-dispatch
     if: build.branch == "main" && build.pull_request.id == null
-    depends_on: maintenance-selection
-    secrets:
-      VAULT_APPROLE_ROLE_ID: devops_terraform_services_pipeline_maintenance_read_roleid
-      VAULT_APPROLE_SECRET_ID: devops_terraform_services_pipeline_maintenance_read_secretid
-    command: >
-      pwsh -NoProfile -NonInteractive
-      -File scripts/maintenance/invoke-maintenance-ci.ps1
-      -Mode Update -Phase Preview
-    timeout_in_minutes: 60
+    depends_on: sync-operation-input
+    command: python scripts/maintenance/validation-status-ci.py dispatch

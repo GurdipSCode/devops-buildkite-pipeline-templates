@@ -45,8 +45,9 @@ steps:
 # The required context is the outcome of the entire validation build.
 # Exclude main-branch deployment builds and include non-main merge-queue builds.
 # This must not signal success for a blocked build.
+# Fall back to repository notification until initial Buildkite YAML owns it.
 notify:
   - github_commit_status:
       context: "buildkite/opentofu-validation"
       blocked_builds_as_pending: true
-    if: build.branch != "main" || build.pull_request.id != null
+    if: (build.branch != "main" || build.pull_request.id != null) && build.env("PLATFORM_VALIDATION_STATUS_OWNER") != "initial-v1"
